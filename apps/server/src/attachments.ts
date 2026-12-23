@@ -8,7 +8,6 @@ function image(extension: string, width: number, height: number) {
 }
 
 function jpeg(b: Buffer) {
-  if (b.readUInt16BE(b.length - 2) !== 0xffd9) return;
   let pos = 2;
   while (pos + 4 < b.length && b[pos++] === 0xff) {
     while (b[pos] === 0xff) pos++;
@@ -41,17 +40,25 @@ function webp(b: Buffer) {
   }
 }
 
+function isSvg(text: string) {
+  // Avança pelo prólogo XML sem confundir exemplos no corpo do Markdown com a raiz.
+  const prefix = /\s+|<\?[\s\S]*?\?>|<!--[\s\S]*?-->|<!DOCTYPE\s+(?:"[^"]*"|'[^']*'|\[[\s\S]*?\]|[^>"'\[])*>/iy;
+  let start = 0;
+  while (prefix.test(text)) start = prefix.lastIndex;
+  return /^<(?:[\w.-]+:)?svg(?=[\s/>])/i.test(text.slice(start));
+}
+
 function detect(b: Buffer) {
   if (b.length > MAX_IMAGE) return;
   if (b.length >= 57 && b.toString('hex', 0, 16) === '89504e470d0a1a0a0000000d49484452' &&
-      b.toString('latin1', b.length - 8, b.length - 4) === 'IEND' && b.includes('IDAT', 33))
+      b.includes('IDAT', 33))
     return image('png', b.readUInt32BE(16), b.readUInt32BE(20));
   if (b.length >= 4 && b.readUInt16BE() === 0xffd8) return jpeg(b);
   if (b.length >= 30 && b.toString('latin1', 0, 4) === 'RIFF' && b.toString('latin1', 8, 12) === 'WEBP') return webp(b);
   if (b.length > MAX_TEXT) return;
   // Markdown e texto simples têm o mesmo formato no disco. O nome nunca decide o tipo.
   const text = b.toString('utf8');
-  if (Buffer.from(text).equals(b) && !/[\x00-\x08\x0b\x0e-\x1f\x7f]|<svg\b|^\s*(?:%PDF-|GIF8[79]a)/i.test(text)) return 'txt';
+  if (Buffer.from(text).equals(b) && !/[\x00-\x08\x0b\x0e-\x1f\x7f]|^\s*(?:%PDF-|GIF8[79]a)/i.test(text) && !isSvg(text)) return 'txt';
 }
 
 export function decodeAttachment({ base64 }: Attachment, position: number) {

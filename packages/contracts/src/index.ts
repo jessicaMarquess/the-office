@@ -77,6 +77,7 @@ export const Plan = z
     /** Vira o nome da pasta. */
     name: z.string().regex(/^[a-z0-9]+(-[a-z0-9]+)*$/).max(40).optional(),
     summary: z.string().trim().min(1).max(600),
+    attachmentNotes: z.array(z.string().trim().min(1).max(600)).min(1).max(MAX_ATTACHMENTS).optional(),
     tasks: z.array(PlanTask).min(1).max(8),
   })
   .superRefine(({ tasks }, ctx) => {

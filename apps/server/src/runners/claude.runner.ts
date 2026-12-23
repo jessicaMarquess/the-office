@@ -58,6 +58,8 @@ export class ClaudeRunner implements AgentRunner {
       const { repo, folder } = input;
       const copy = repo && folder ? await prepare(folder, input.projectId, input.runId, repo) : undefined;
       const plan = Plan.parse(await this.ask(planPrompt(input), input, ctx, spending, copy?.dir));
+      if ((plan.attachmentNotes?.length ?? 0) !== input.attachments.length)
+        throw new Error('O plano precisa de uma leitura por anexo.');
       const other = plan.tasks.find((t) => t.agent !== 'dev1');
       if (other) throw new Error(`A tarefa ${other.key} precisa ser da dev1`);
       if (repo)

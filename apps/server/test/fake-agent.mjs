@@ -16,6 +16,7 @@ if (plano) {
   await new Promise((r) => setTimeout(r, modo.demoraPlano ?? 0));
   say({ type: 'result', ok: true, costUsd: 0.1, output: {
     name: 'landing-teste', summary: 'Uma página',
+    ...(anexos.length ? { attachmentNotes: anexos.map(({ name }) => name + ' detalhe'.repeat(30)) } : {}),
     tasks: [{ key: 'pagina', agent: modo.dev2 ? 'dev2' : 'dev1', title: 'Página', acceptance: ['abre'], paths: modo.paths ?? ['index.html', 'css/**'] }],
   } });
 } else if (modo.orcamento) say({ type: 'result', ok: false, reason: 'orcamento', message: 'limite', costUsd: 0.75 });

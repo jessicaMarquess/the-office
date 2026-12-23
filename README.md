@@ -42,10 +42,11 @@ Cada projeto novo vira uma pasta em `../jesgas-entregas`. A subpasta `.trabalho`
 ## Como usar
 
 1. Clique em **Novo projeto**. No modal, escolha entre começar do zero ou mexer em um projeto que já existe e conte o que você quer, escrevendo ou falando.
-2. A Neuza lê o pedido e te chama em um modal com o plano: tarefas, critérios de aceite e arquivos que podem mudar. Aprove ou peça um ajuste.
+   Use **Anexar**, arraste os arquivos ou cole uma imagem com **Ctrl+V**. São até 5 arquivos por pedido. Cada PNG, JPEG ou WebP pode ter até 5 MB e 8000 px por lado. Cada `.md` ou `.txt` em UTF-8 pode ter até 100 KB. **Os anexos vão para a API da Anthropic.** A equipe não abre links. Exporte o board do Whimsical em PNG e divida boards grandes por área.
+2. A Neuza apresenta o plano em um modal. Confira as tarefas, os critérios de aceite, os arquivos que podem mudar e o que ela entendeu de cada anexo. Se algo ficou em dúvida, peça um ajuste antes de aprovar.
 3. No fim, o modal volta com os arquivos que mudaram e a pasta para conferir. Só depois da sua aprovação a entrega acontece.
 
-Fechar o modal não decide nada nem apaga o que você escreveu, e um aviso no painel deixa voltar. Recarregar a página apaga o texto. A equipe faz um pedido de cada vez.
+Fechar o modal não decide nada nem apaga o texto ou os anexos, e um aviso no painel deixa voltar. Recarregar a página apaga o texto e os anexos do rascunho. A equipe faz um pedido de cada vez.
 
 ### Falar em vez de escrever
 
@@ -315,4 +316,4 @@ As regras para os agentes estão em `AGENTS.md`, e a divisão, em `docs/plano.md
 - [ ] Testes de verdade com o Waldisney
 - [ ] Genivaldo com Codex
 - [ ] Revisão e design de verdade, com Zuleide e Adalberto
-- [ ] Anexar imagens e textos ao pedido
+- [x] Anexar imagens e textos ao pedido (falta validar um board do Whimsical com a API real)

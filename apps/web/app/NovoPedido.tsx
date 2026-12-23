@@ -105,7 +105,7 @@ export default function NovoPedido({
           void anexar(e.dataTransfer.files);
         }}
         onPaste={(e) => {
-          if (!e.clipboardData.files.length) return;
+          if (!e.clipboardData.files.length || e.clipboardData.getData('text/plain').trim()) return;
           e.preventDefault();
           void anexar(e.clipboardData.files);
         }}
@@ -220,7 +220,7 @@ export default function NovoPedido({
                 onClick={() => seletor.current?.click()}>
                 {lendo ? 'Lendo…' : `Anexar (${anexos.length}/5)`}
               </button>
-              <small>Arraste ou cole com Ctrl+V. PNG, JPEG ou WebP até 5 MB e 8000 px por lado. TXT ou MD até 100 KB. Board grande? Envie uma imagem por área.</small>
+              <small>Arraste ou cole com Ctrl+V. PNG, JPEG ou WebP até 5 MB e 8000 px por lado. TXT ou MD até 100 KB. Board grande? Envie uma imagem por área. Os anexos vão para a API da Anthropic.</small>
               {anexos.map(({ name, miniatura, trecho }, i) => (
                 <div key={i}>
                   {miniatura ? <img src={miniatura} alt="" /> : <b>TXT</b>}

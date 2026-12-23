@@ -224,6 +224,7 @@ test('anexos inválidos não criam projeto e só POST /projects aceita JSON gran
   const largo = Buffer.from(png, 'base64');
   largo.writeUInt32BE(8001, 16);
   for (const base64 of [
+    texto('\uFEFF<?xml version="1.0"?>\n<!-- export -->\n<!DOCTYPE svg PUBLIC "a" "b">\n<svg/>'),
     '!!!!', texto('<svg xmlns="x"/>'), texto('%PDF-1.4'), 'AAAB', largo.toString('base64'),
     texto('x'.repeat(102401)), Buffer.alloc(5 * 1024 * 1024 + 1).toString('base64'),
   ]) {
@@ -236,13 +237,24 @@ test('anexos inválidos não criam projeto e só POST /projects aceita JSON gran
 
 test('Neuza e Creusa recebem as cinco referências uma vez, fora do commit', async () => {
   await liga();
-  const attachments = [...anexos.slice(0, 4), { name: 'grande.txt', base64: texto('a'.repeat(102400)) }];
+  const comZeros = (base64) => Buffer.concat([Buffer.from(base64, 'base64'), Buffer.alloc(2)]).toString('base64');
+  const attachments = [
+    { ...anexos[0], base64: comZeros(png) },
+    { ...anexos[1], base64: comZeros(jpeg) },
+    anexos[2],
+    { name: 'guia.md', base64: texto('Use <svg> para o ícone.') },
+    { name: 'grande.txt', base64: texto('a'.repeat(102400)) },
+  ];
   const pedir = () => s.post('/projects', { prompt: 'teste', attachments }, { 'Idempotency-Key': 'duplo' }).then((r) => r.json());
   const [a, b] = await Promise.all([pedir(), pedir()]);
   assert.ok(a.id);
   assert.equal(a.id, b.id);
   assert.equal((await db.rows('SELECT position FROM "Attachment"')).length, 5);
-  await aprovaPlano(a.id);
+  const { approval } = await s.until(a.id, gate('plano'));
+  assert.equal(approval.plan.attachmentNotes.length, 5);
+  assert.ok(approval.plan.attachmentNotes.join('').length > 600);
+  assert.equal(approval.summary, 'Uma página');
+  await s.decide(approval.id, OK);
   const p = await s.until(a.id, gate('merge'));
   assert.deepEqual(chamadas().map((c) => c.tools), ['referencias', 'arquivos']);
   for (const c of chamadas()) {
