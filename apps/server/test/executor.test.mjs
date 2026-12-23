@@ -5,7 +5,7 @@ import { testDb, wait } from './helpers.mjs';
 
 test('execução sem sinal é interrompida antes de ser reassumida', async () => {
   const db = await testDb();
-  Object.assign(process.env, { DATABASE_URL: db.url, LEASE_MS: '60000', POLL_MS: '30' });
+  Object.assign(process.env, { ENGINE: 'fake', DATABASE_URL: db.url, LEASE_MS: '60000', POLL_MS: '30' });
   const { Db } = await import('../dist/db.js');
   const { EventsService } = await import('../dist/events.service.js');
   const { OrchestratorService } = await import('../dist/orchestrator/orchestrator.service.js');

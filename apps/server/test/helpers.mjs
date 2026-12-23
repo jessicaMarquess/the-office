@@ -31,7 +31,8 @@ export async function testDb() {
 
 export async function startServer(url, port, env = {}) {
   const proc = spawn('node', ['dist/main.js'], {
-    env: { ...process.env, DATABASE_URL: url, PORT: port, FAKE_STEP_MS: '15', POLL_MS: '40', LEASE_MS: '400', FAKE_SCRIPT: '{}', ...env },
+    // ENGINE fixo: sem isto, um .env com claude faria os testes gastarem de verdade.
+    env: { ...process.env, ENGINE: 'fake', DATABASE_URL: url, PORT: port, FAKE_STEP_MS: '15', POLL_MS: '40', LEASE_MS: '400', FAKE_SCRIPT: '{}', ...env },
     stdio: ['ignore', 'ignore', 'inherit'],
   });
   const api = `http://127.0.0.1:${port}`;
