@@ -1,6 +1,6 @@
 import { BadRequestException, ConflictException, Inject, Injectable, NotFoundException } from '@nestjs/common';
 import {
-  type AgentId, AgentId as AgentIds, type Decision, type Gate, type NewEvent, type Notice, Plan, type Project, type RunKind, RunOutput,
+  type AgentId, AgentId as AgentIds, Changes, type CreateProject, type Decision, DeliveryOutput, type Gate, type NewEvent, type Notice, Plan, type Project, type RunKind, RunOutput,
 } from '@office/contracts';
 import { Subject } from 'rxjs';
 import { config } from '../config.js';
@@ -8,7 +8,7 @@ import { Db } from '../db.js';
 import { EventsService } from '../events.service.js';
 import type { Approval, Prisma, Project as ProjectRow, Run, Task } from '../generated/client.js';
 import { paid, type RunInput, simulated } from '../runners/runner.js';
-import { finalDir, freeFolder, workDir } from '../workspace.js';
+import { finalDir, freeFolder, openRepo, repoPath, workDir } from '../workspace.js';
 
 type Tx = Prisma.TransactionClient;
 type Step = { tx: Tx; project: ProjectRow; say(event: NewEvent | Notice): Promise<void> };
@@ -39,7 +39,9 @@ export class OrchestratorService {
 
   /* ---------- pedidos da Jessica ---------- */
 
-  async create(prompt: string, idempotencyKey?: string): Promise<Project> {
+  async create({ prompt, repo }: CreateProject, idempotencyKey?: string): Promise<Project> {
+    if (repo && config.engine !== 'claude') throw new BadRequestException('Projeto existente só com ENGINE=claude');
+    const source = repo ? await openRepo(repo) : {};
     const id = await this.db.$transaction(async (tx) => {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(${CREATE_LOCK})`;
       if (idempotencyKey) {
@@ -48,7 +50,7 @@ export class OrchestratorService {
       }
       const active = await tx.project.findFirst({ where: { status: { in: ACTIVE } } });
       if (active) throw new ConflictException({ message: 'Já existe um projeto em andamento', projectId: active.id });
-      const project = await tx.project.create({ data: { prompt, idempotencyKey, engine: config.engine } });
+      const project = await tx.project.create({ data: { prompt, idempotencyKey, engine: config.engine, repo, ...source } });
       const task = await tx.task.create({
         data: { projectId: project.id, key: '_plano', agent: 'pm', title: 'Plano do projeto', acceptance: [], paths: [] },
       });
@@ -80,10 +82,17 @@ export class OrchestratorService {
       status: p.status as Project['status'],
       paused: p.paused,
       approval: a
-        ? { id: a.id, gate: a.gate as Gate, title: a.title, summary: a.summary, plan: a.data ? Plan.parse(a.data) : undefined }
+        ? {
+            id: a.id, gate: a.gate as Gate, title: a.title, summary: a.summary,
+            plan: a.gate === 'plano' && a.data ? Plan.parse(a.data) : undefined,
+            changes: a.gate === 'merge' && a.data ? Changes.parse(a.data) : undefined,
+          }
         : null,
       engine: p.engine as Project['engine'],
-      folder: p.folder && (p.status === 'concluido' ? finalDir(p.folder) : workDir(p.folder)),
+      folder: p.folder && (p.status !== 'concluido' ? workDir(p.folder) : p.repo ? repoPath(p.repo) : finalDir(p.folder)),
+      repo: p.repo,
+      branch: p.status === 'concluido' ? p.branch : null,
+      skipped: p.skipped,
       spentUsd: p.spent / 1e6,
       budgetUsd: config.projectBudgetUsd,
       createdAt: p.createdAt.toISOString(),
@@ -153,7 +162,10 @@ export class OrchestratorService {
 
   private async planApproved(s: Step, plan: Plan) {
     if (s.project.engine === 'claude')
-      await s.tx.project.update({ where: { id: s.project.id }, data: { folder: freeFolder(plan.name ?? 'projeto') } });
+      await s.tx.project.update({
+        where: { id: s.project.id },
+        data: s.project.repo ? { branch: `escritorio/${plan.name ?? 'mudancas'}` } : { folder: freeFolder(plan.name ?? 'projeto') },
+      });
     const tasks = await s.tx.task.findMany({ where: { projectId: s.project.id, agent: { not: 'pm' } }, orderBy: { createdAt: 'asc' } });
     const design = tasks.find((t) => t.agent === 'design');
     if (design) {
@@ -207,7 +219,8 @@ export class OrchestratorService {
         const start = START[kind](task.title);
         await say({ agent: run.agent as AgentId, ...start, text: start.text + sim(project, kind) });
         const input: RunInput = {
-          runId: id, projectId, kind, engine: project.engine as RunInput['engine'], folder: project.folder, budgetUsd: reserve / 1e6, agent: run.agent as AgentId, prompt: project.prompt, round: run.round,
+          runId: id, projectId, kind, engine: project.engine as RunInput['engine'], folder: project.folder,
+          repo: project.repo ? { name: project.repo, base: project.base!, branch: project.branch ?? 'escritorio/mudancas' } : null, budgetUsd: reserve / 1e6, agent: run.agent as AgentId, prompt: project.prompt, round: run.round,
           task: { key: task.key, title: task.title, acceptance: task.acceptance as string[], paths: task.paths as string[] },
           feedback: task.feedback, lastError: run.error, sessionId: run.sessionId,
         };
@@ -309,14 +322,20 @@ export class OrchestratorService {
         await s.tx.task.update({ where: { id: task.id }, data: { done: true } });
         const all = await s.tx.task.findMany({ where: { projectId: s.project.id, agent: { not: 'pm' } } });
         if (all.some((t) => !t.done)) return s.say({ agent: 'rev', state: 'cafe', text: `Aprovou: ${task.title}${sim(s.project, kind)}` });
-        if (s.project.engine === 'claude')
+        if (s.project.engine === 'claude') {
+          const last = await s.tx.run.findFirst({ where: { projectId: s.project.id, kind: 'codigo', status: 'concluida' }, orderBy: { finishedAt: 'desc' } });
+          const { changes } = RunOutput.codigo.parse(last?.output);
           return this.ask(s, 'rev', {
-            gate: 'merge', title: 'Confira antes do merge',
-            summary: `Os testes e a revisão ainda são simulados: abra os arquivos e veja se ficou bom. Tarefas feitas: ${all.map((t) => t.title).join(', ')}.`,
+            gate: 'merge', title: s.project.repo ? 'Confira antes da entrega' : 'Confira antes do merge', data: changes,
+            summary: (s.project.repo
+              ? 'Ninguém compilou nem testou: a revisão ainda é simulada. Aprovar cria uma branch no seu projeto, sem mexer na que está aberta.'
+              : 'Os testes e a revisão ainda são simulados: abra os arquivos e veja se ficou bom.') + ` Tarefas feitas: ${all.map((t) => t.title).join(', ')}.`,
           }, 'Dá uma olhada, chefe?', 'entrega');
+        }
         return this.ask(s, 'rev', { gate: 'merge', title: 'Zuleide aprovou o código', summary: `Tarefas revisadas e testadas: ${all.map((t) => t.title).join(', ')}.` }, 'Posso fazer o merge?', 'entrega');
       }
       case 'entrega':
+        if (s.project.repo) await s.tx.project.update({ where: { id: s.project.id }, data: { branch: DeliveryOutput.parse(output).branch } });
         for (const a of AgentIds.options)
           await s.say({ agent: a, state: 'festa', text: a === 'pm' ? 'Projeto entregue' : 'Comemorando', stage: 'concluido', status: 'concluido' });
     }

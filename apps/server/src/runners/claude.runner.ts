@@ -4,7 +4,7 @@ import { promisify } from 'node:util';
 import { Plan, WorkOutput } from '@office/contracts';
 import { z } from 'zod';
 import { config } from '../config.js';
-import { commit, prepare } from '../workspace.js';
+import { changes, commit, isSecret, prepare } from '../workspace.js';
 import { NeedsHelp } from './errors.js';
 import { codePrompt, planPrompt, type Prompt } from './prompts.js';
 import type { AgentRunner, RunContext, RunInput } from './runner.js';
@@ -44,19 +44,26 @@ export class ClaudeRunner implements AgentRunner {
 
   private async work(input: RunInput, ctx: RunContext, spending: { started: boolean }): Promise<unknown> {
     if (input.kind === 'plano') {
-      const plan = Plan.parse(await this.ask(planPrompt(input), input, ctx, spending));
+      const { repo, folder } = input;
+      const read = repo && folder ? (await prepare(folder, input.projectId, input.runId, repo)).dir : undefined;
+      const plan = Plan.parse(await this.ask(planPrompt(input), input, ctx, spending, read));
       const other = plan.tasks.find((t) => t.agent !== 'dev1');
       if (other) throw new Error(`A tarefa ${other.key} precisa ser da dev1`);
+      if (repo)
+        for (const path of plan.tasks.flatMap((t) => t.paths)) {
+          if (isSecret(path)) throw new Error(`O plano não pode mexer em ${path}`);
+          if (toRegExp(path).test('qualquer/coisa.xyz')) throw new Error(`"${path}" libera o projeto inteiro: diga quais arquivos ou pastas`);
+        }
       return plan;
     }
     if (input.kind !== 'codigo' || input.agent !== 'dev1' || !input.folder) throw new NeedsHelp('Esta etapa ainda não usa o Claude');
-    const { done, dir } = await prepare(input.folder, input.projectId, input.runId);
-    if (done) return { summary: done };
+    const { done, dir } = await prepare(input.folder, input.projectId, input.runId, input.repo);
+    if (done) return { summary: done, changes: await changes(input.folder) };
     const allowed = input.task.paths.map(toRegExp);
     const output = WorkOutput.parse(await this.ask(codePrompt(input, allowed.map((r) => r.source)), input, ctx, spending, dir));
     ctx.signal.throwIfAborted();
-    await commit(input.folder, { runId: input.runId, title: input.task.title, summary: output.summary, allowed });
-    return output;
+    await commit(input.folder, { runId: input.runId, title: input.task.title, summary: output.summary, allowed, repo: input.repo });
+    return { ...output, changes: await changes(input.folder) };
   }
 
   private async ask(prompt: Prompt, input: RunInput, ctx: RunContext, spending: { started: boolean }, dir?: string): Promise<unknown> {
@@ -67,7 +74,7 @@ export class ClaudeRunner implements AgentRunner {
     const name = `escritorio-${input.runId}`;
     if (!config.agentCommand) await ready(name);
     ctx.signal.throwIfAborted();
-    const [file, ...args] = config.agentCommand ?? ['docker', ...container(name, dir)];
+    const [file, ...args] = config.agentCommand ?? ['docker', ...container(name, dir, prompt.tools !== 'arquivos')];
     spending.started = true;
     const child = spawn(file!, args, { cwd: config.agentCommand ? dir : undefined, stdio: ['pipe', 'pipe', 'pipe'] });
     const closed = new Promise<number | null>((resolve, reject) => {
@@ -121,13 +128,13 @@ export class ClaudeRunner implements AgentRunner {
   }
 }
 
-function container(name: string, dir?: string): string[] {
+function container(name: string, dir: string | undefined, readOnly: boolean): string[] {
   return [
     'run', '--rm', '-i', '--init', '--name', name, '--label', `${LABEL}=${config.deliveriesDir}`,
     '--network', config.agentNetwork, '--user', `${process.getuid?.() ?? 1000}:${process.getgid?.() ?? 1000}`,
     '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges', '--read-only', '--tmpfs', '/tmp:rw,nosuid,nodev,size=256m,mode=1777',
     '--memory', '2g', '--cpus', '2', '--pids-limit', '256',
-    ...(dir ? ['--mount', `type=bind,src=${dir},dst=/trabalho`] : []),
+    ...(dir ? ['--mount', `type=bind,src=${dir},dst=/trabalho${readOnly ? ',readonly' : ''}`] : []),
     '--env', 'ANTHROPIC_BASE_URL=http://repassador:8080', '--env', `TEMPO_LIMITE_MS=${config.runTimeoutMs}`,
     config.agentImage,
   ];

@@ -226,7 +226,8 @@ button:disabled {
 #pedido form {
   grid-template-columns: minmax(0, 1fr) auto;
 }
-#pedido select {
+#pedido select,
+#ordem select {
   grid-column: 1/-1;
   font: inherit;
   font-size: 16px;
@@ -236,6 +237,25 @@ button:disabled {
   padding: 0 12px;
   background: #fff;
   color: #2b1a35;
+}
+#ordem select {
+  width: 100%;
+}
+.cuidado {
+  grid-column: 1/-1;
+  font-size: 13px;
+  line-height: 1.35;
+  color: var(--soft);
+}
+.mudancas summary {
+  cursor: pointer;
+  font-size: 15px;
+}
+#pedido .mudancas small {
+  display: inline;
+}
+.mudancas code {
+  font-size: 13px;
 }
 #andamento p {
   font-size: 15px;

@@ -6,7 +6,7 @@ import { Db } from './db.js';
 import { EventsService } from './events.service.js';
 import { ExecutorService } from './orchestrator/executor.service.js';
 import { OrchestratorService } from './orchestrator/orchestrator.service.js';
-import { ApprovalsController, ProjectsController } from './projects.controller.js';
+import { ApprovalsController, ProjectsController, ReposController } from './projects.controller.js';
 import { ClaudeRunner } from './runners/claude.runner.js';
 import { DeliveryRunner } from './runners/delivery.runner.js';
 import { FakeRunner } from './runners/fake.runner.js';
@@ -18,7 +18,7 @@ const allFake = { plano: fake, design: fake, codigo: fake, testes: fake, revisao
 const runners: Runners = { fake: allFake, claude: { ...allFake, plano: claude, codigo: claude, entrega: new DeliveryRunner() } };
 
 @Module({
-  controllers: [ProjectsController, ApprovalsController],
+  controllers: [ProjectsController, ApprovalsController, ReposController],
   providers: [Db, EventsService, OrchestratorService, ExecutorService, { provide: RUNNERS, useValue: runners }],
 })
 class AppModule {}

@@ -8,7 +8,7 @@ import { type Observable, interval, map, merge } from 'rxjs';
 import { config } from './config.js';
 import { EventsService } from './events.service.js';
 import { OrchestratorService } from './orchestrator/orchestrator.service.js';
-
+import { listRepos } from './workspace.js';
 
 /** Os eventos saem do banco com o id em minúsculas; a URL precisa bater com eles. */
 @Injectable()
@@ -46,7 +46,7 @@ export class ProjectsController {
   @Post()
   create(@Body() body: unknown, @Headers('idempotency-key') key?: string): Promise<Project> {
     if (key !== undefined && !key.trim()) throw new BadRequestException('Idempotency-Key vazia');
-    return this.orchestrator.create(read(CreateProject, body).prompt, key);
+    return this.orchestrator.create(read(CreateProject, body), key);
   }
 
   @Get(':id')
@@ -81,5 +81,14 @@ export class ProjectsController {
       this.events.stream(id, after).pipe(map((e): MessageEvent => ({ id: String(e.seq), type: 'office', data: e }))),
       interval(config.pingMs).pipe(map((): MessageEvent => ({ comment: 'ping' }))),
     );
+  }
+}
+
+@Controller('repos')
+export class ReposController {
+  /** Projetos que já existem. Sem IA de verdade não há o que fazer neles. */
+  @Get()
+  list(): Promise<string[]> | string[] {
+    return config.engine === 'claude' ? listRepos() : [];
   }
 }

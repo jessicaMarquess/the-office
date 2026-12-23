@@ -40,7 +40,12 @@ export const OfficeEvent = z.object({
   event: z.union([Notice, NewEvent]),
 });
 
-export const CreateProject = z.object({ prompt: z.string().trim().min(1).max(2000) });
+export const CreateProject = z.object({
+  prompt: z.string().trim().min(1).max(2000),
+  /** Nome de um projeto existente, exatamente como veio em `GET /repos`. */
+  repo: z.string().min(1).max(300).optional(),
+});
+export const Repos = z.array(z.string());
 
 /* ---------- o que cada etapa devolve ---------- */
 const short = z.string().trim().min(1).max(200);
@@ -75,6 +80,14 @@ export const Plan = z
             if (inside(x, y) || inside(y, x)) ctx.addIssue(`${a.key} e ${b.key} disputam ${x}`);
   });
 export const WorkOutput = z.object({ summary: z.string().max(2000) });
+/** O que mudou desde o começo do projeto. Arquivo binário não tem contagem de linhas. */
+export const Changes = z.object({
+  total: z.number().int().nonnegative(),
+  files: z.array(z.object({ path: z.string(), added: z.number().int().nullable(), removed: z.number().int().nullable() })).max(100),
+});
+export const CodeOutput = WorkOutput.extend({ changes: Changes.optional() });
+/** `branch`: onde o trabalho ficou, quando o projeto já existia. */
+export const DeliveryOutput = WorkOutput.extend({ branch: z.string().optional() });
 export const TestOutput = z.object({ ok: z.boolean(), summary: z.string().max(2000) });
 export const ReviewOutput = z
   .object({
@@ -85,10 +98,10 @@ export const ReviewOutput = z
 export const RunOutput = {
   plano: Plan,
   design: WorkOutput,
-  codigo: WorkOutput,
+  codigo: CodeOutput,
   testes: TestOutput,
   revisao: ReviewOutput,
-  entrega: WorkOutput,
+  entrega: DeliveryOutput,
 } as const;
 
 /* ---------- decisões da Jessica ---------- */
@@ -98,6 +111,7 @@ export const Approval = z.object({
   title: z.string(),
   summary: z.string(),
   plan: Plan.optional(),
+  changes: Changes.optional(),
 });
 export const Decision = z.discriminatedUnion('decision', [
   z.object({ decision: z.literal('aprovado') }),
@@ -119,6 +133,10 @@ export const Project = z.object({
   engine: Engine,
   /** Onde abrir os arquivos: a pasta de trabalho até a entrega, depois a definitiva. */
   folder: z.string().nullable(),
+  /** Projeto que já existia, a branch criada nele na entrega e quantos arquivos sem commit ficaram de fora. */
+  repo: z.string().nullable(),
+  branch: z.string().nullable(),
+  skipped: z.number().int().nonnegative(),
   spentUsd: z.number(),
   budgetUsd: z.number(),
   createdAt: z.iso.datetime(),
@@ -140,3 +158,4 @@ export type Approval = z.infer<typeof Approval>;
 export type Decision = z.infer<typeof Decision>;
 export type Engine = z.infer<typeof Engine>;
 export type Notice = z.infer<typeof Notice>;
+export type Changes = z.infer<typeof Changes>;

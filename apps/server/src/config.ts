@@ -5,7 +5,7 @@ import { Engine } from '@office/contracts';
 
 if (existsSync('.env')) process.loadEnvFile('.env');
 
-const office = realpathSync(fileURLToPath(new URL('../../..', import.meta.url)));
+export const office = realpathSync(fileURLToPath(new URL('../../..', import.meta.url)));
 
 /** Os projetos entregues nunca ficam dentro do escritório, nem por um link. */
 function outsideOffice(path: string): string {
@@ -33,6 +33,8 @@ export const config = {
   /** Vale para projetos novos; cada projeto guarda o seu. */
   engine: Engine.parse(process.env.ENGINE ?? 'fake'),
   deliveriesDir: outsideOffice(process.env.ENTREGAS_DIR || join(dirname(office), 'jesgas-entregas')),
+  /** Onde ficam os projetos que já existem. */
+  projectsDir: realpathSync(process.env.PROJETOS_DIR || dirname(office)),
   projectBudgetUsd: n('PROJECT_BUDGET_USD', 2),
   runBudgetUsd: n('RUN_BUDGET_USD', 0.75),
   runTimeoutMs: n('RUN_TIMEOUT_MS', 600_000),

@@ -1,8 +1,11 @@
 'use client';
-import { useState, type RefObject } from 'react';
-import type { Decision, Project } from '../../../packages/contracts/src';
+import { useEffect, useState, type RefObject } from 'react';
+import type { Changes, Decision, Project } from '../../../packages/contracts/src';
 import { equipe } from '../src/office/characters';
-import type { useOfficeEvents } from '../src/office/useOfficeEvents';
+import {
+  buscarRepos,
+  type useOfficeEvents,
+} from '../src/office/useOfficeEvents';
 
 type Acoes = ReturnType<typeof useOfficeEvents>['acoes'];
 
@@ -33,6 +36,15 @@ export default function Pedido({
           <section id="entrega" aria-label="Projeto entregue">
             <h2>Projeto entregue</h2>
             <Pasta caminho={projeto.folder} />
+            {projeto.branch && (
+              <>
+                <small>
+                  Está na branch {projeto.branch}. Para juntar na branch
+                  aberta:
+                </small>
+                <Pasta caminho={`git merge ${projeto.branch}`} />
+              </>
+            )}
             <Gasto projeto={projeto} />
           </section>
         )}
@@ -55,7 +67,15 @@ export default function Pedido({
         <p>
           <b>{projeto.paused ? 'Equipe pausada: ' : 'Fazendo: '}</b>
           {projeto.prompt}
+          {projeto.repo && ` (em ${projeto.repo})`}
         </p>
+        {projeto.skipped > 0 && (
+          <small>
+            {projeto.skipped === 1
+              ? '1 mudança sem commit ficou de fora da cópia.'
+              : `${projeto.skipped} mudanças sem commit ficaram de fora da cópia.`}
+          </small>
+        )}
         <Gasto projeto={projeto} />
         <div>
           <button
@@ -85,6 +105,22 @@ type Comum = {
 };
 
 function Novo({ acoes, fazer, ocupado }: Comum) {
+  const [repos, setRepos] = useState<string[]>([]);
+  const [repo, setRepo] = useState('');
+  useEffect(() => {
+    let vivo = true;
+    const ler = () =>
+      void buscarRepos().then((lista) => {
+        if (vivo) setRepos(lista);
+      });
+    ler();
+    window.addEventListener('focus', ler);
+    return () => {
+      vivo = false;
+      window.removeEventListener('focus', ler);
+    };
+  }, []);
+  const escolhido = repos.includes(repo) ? repo : '';
   return (
     <form
       id="ordem"
@@ -92,24 +128,49 @@ function Novo({ acoes, fazer, ocupado }: Comum) {
         e.preventDefault();
         const form = e.currentTarget;
         const prompt = String(new FormData(form).get('prompt') ?? '').trim();
-        if (prompt && (await fazer(() => acoes.current.enviar(prompt))))
+        if (prompt && (await fazer(() => acoes.current.enviar(prompt, escolhido || undefined))))
           form.reset();
       }}
     >
       <label className="px" htmlFor="projeto">
-        O que a equipe vai construir?
+        {escolhido
+          ? `O que a equipe vai mudar em ${escolhido}?`
+          : 'O que a equipe vai construir?'}
       </label>
+      {repos.length > 0 && (
+        <select
+          id="onde"
+          aria-label="Em qual projeto"
+          value={escolhido}
+          onChange={(e) => setRepo(e.target.value)}
+        >
+          <option value="">Projeto novo</option>
+          {repos.map((r) => (
+            <option key={r}>{r}</option>
+          ))}
+        </select>
+      )}
       <input
         id="projeto"
         name="prompt"
         maxLength={2000}
         autoComplete="off"
-        placeholder="Ex.: landing page de uma cafeteria"
+        placeholder={
+          escolhido
+            ? 'Ex.: adicionar um filtro por data na lista'
+            : 'Ex.: landing page de uma cafeteria'
+        }
         required
       />
       <button className="go" disabled={ocupado}>
         Mandar fazer
       </button>
+      {escolhido && (
+        <small className="cuidado">
+          O código lido vai para a API da Anthropic e gasta crédito. Ninguém
+          roda nem testa o projeto: confira antes de juntar.
+        </small>
+      )}
     </form>
   );
 }
@@ -150,6 +211,32 @@ function Pasta({ caminho }: { caminho: string }) {
   );
 }
 
+function Mudancas({ mudancas: m }: { mudancas: Changes }) {
+  if (!m.total) return <p>Nenhum arquivo mudou.</p>;
+  return (
+    <details className="mudancas">
+      <summary>
+        {m.total === 1 ? '1 arquivo mudou' : `${m.total} arquivos mudaram`}
+      </summary>
+      <ul>
+        {m.files.map((f) => (
+          <li key={f.path}>
+            <code>{f.path}</code>{' '}
+            <small>
+              {f.added === null
+                ? 'binário'
+                : `+${f.added} −${f.removed ?? 0}`}
+            </small>
+          </li>
+        ))}
+      </ul>
+      {m.total > m.files.length && (
+        <small>Mostrando os {m.files.length} primeiros.</small>
+      )}
+    </details>
+  );
+}
+
 function Decisao({
   aprovacao: a,
   projeto,
@@ -167,6 +254,7 @@ function Decisao({
     <section id="pedido" aria-live="polite">
       <h2>{a.title}</h2>
       <p>{a.summary}</p>
+      {a.changes && <Mudancas mudancas={a.changes} />}
       {a.gate === 'merge' && projeto.folder && (
         <>
           <Pasta caminho={projeto.folder} />
@@ -189,7 +277,11 @@ function Decisao({
           disabled={ocupado}
           onClick={() => decidir({ decision: 'aprovado' })}
         >
-          {a.gate === 'plano' ? 'Aprovar o plano' : 'Aprovar o merge'}
+          {a.gate === 'plano'
+            ? 'Aprovar o plano'
+            : projeto.repo
+              ? 'Aprovar e criar a branch'
+              : 'Aprovar o merge'}
         </button>
       )}
       <form

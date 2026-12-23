@@ -1,0 +1,5 @@
+-- AlterTable
+ALTER TABLE "Project" ADD COLUMN "base" TEXT,
+ADD COLUMN "branch" TEXT,
+ADD COLUMN "repo" TEXT,
+ADD COLUMN "skipped" INTEGER NOT NULL DEFAULT 0;
