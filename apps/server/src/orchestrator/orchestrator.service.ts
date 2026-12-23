@@ -7,13 +7,17 @@ import { config } from '../config.js';
 import { Db } from '../db.js';
 import { EventsService } from '../events.service.js';
 import type { Approval, Prisma, Project as ProjectRow, Run, Task } from '../generated/client.js';
-import type { RunInput } from '../runners/runner.js';
+import { paid, type RunInput, simulated } from '../runners/runner.js';
+import { finalDir, freeFolder, workDir } from '../workspace.js';
 
 type Tx = Prisma.TransactionClient;
 type Step = { tx: Tx; project: ProjectRow; say(event: NewEvent | Notice): Promise<void> };
 
 const ACTIVE = ['rodando', 'aguardando'];
 const MAX_FAILURES = 2;
+/** Com menos que isto não vale começar. */
+const MIN_RUN_MICROS = 50_000;
+const micros = (usd: number) => Math.round(usd * 1e6);
 const CREATE_LOCK = 730_123;
 const NAMES: Record<AgentId, string> = { pm: 'Neuza', design: 'Adalberto', dev1: 'Creusa', dev2: 'Genivaldo', qa: 'Waldisney', rev: 'Zuleide' };
 
@@ -44,7 +48,7 @@ export class OrchestratorService {
       }
       const active = await tx.project.findFirst({ where: { status: { in: ACTIVE } } });
       if (active) throw new ConflictException({ message: 'Já existe um projeto em andamento', projectId: active.id });
-      const project = await tx.project.create({ data: { prompt, idempotencyKey } });
+      const project = await tx.project.create({ data: { prompt, idempotencyKey, engine: config.engine } });
       const task = await tx.task.create({
         data: { projectId: project.id, key: '_plano', agent: 'pm', title: 'Plano do projeto', acceptance: [], paths: [] },
       });
@@ -58,10 +62,13 @@ export class OrchestratorService {
   async get(id: string): Promise<Project> {
     // Projeto e aprovação são duas consultas: a foto única evita ver "rodando" com aprovação já pendente.
     const p = await this.db.$transaction(
-      (tx) => tx.project.findUnique({
-        where: { id },
-        include: { approvals: { where: { decision: null }, orderBy: { createdAt: 'asc' }, take: 1 } },
-      }),
+      async (tx) => {
+        const row = await tx.project.findUnique({
+          where: { id },
+          include: { approvals: { where: { decision: null }, orderBy: { createdAt: 'asc' }, take: 1 } },
+        });
+        return row && { ...row, spent: await spent(tx, id) };
+      },
       { isolationLevel: 'RepeatableRead' },
     );
     if (!p) throw new NotFoundException('Projeto não encontrado');
@@ -75,6 +82,10 @@ export class OrchestratorService {
       approval: a
         ? { id: a.id, gate: a.gate as Gate, title: a.title, summary: a.summary, plan: a.data ? Plan.parse(a.data) : undefined }
         : null,
+      engine: p.engine as Project['engine'],
+      folder: p.folder && (p.status === 'concluido' ? finalDir(p.folder) : workDir(p.folder)),
+      spentUsd: p.spent / 1e6,
+      budgetUsd: config.projectBudgetUsd,
       createdAt: p.createdAt.toISOString(),
     };
   }
@@ -121,7 +132,7 @@ export class OrchestratorService {
         await s.tx.project.update({ where: { id: s.project.id }, data: { status: 'rodando' } });
 
       if (input.decision === 'ajustar') await this.adjust(s, a, input);
-      else if (a.gate === 'plano') await this.planApproved(s);
+      else if (a.gate === 'plano') await this.planApproved(s, Plan.parse(a.data));
       else await this.mergeApproved(s);
     });
     return this.get(found.projectId);
@@ -140,7 +151,9 @@ export class OrchestratorService {
     await this.again(s, task, kind, input.feedback, 1);
   }
 
-  private async planApproved(s: Step) {
+  private async planApproved(s: Step, plan: Plan) {
+    if (s.project.engine === 'claude')
+      await s.tx.project.update({ where: { id: s.project.id }, data: { folder: freeFolder(plan.name ?? 'projeto') } });
     const tasks = await s.tx.task.findMany({ where: { projectId: s.project.id, agent: { not: 'pm' } }, orderBy: { createdAt: 'asc' } });
     const design = tasks.find((t) => t.agent === 'design');
     if (design) {
@@ -177,14 +190,28 @@ export class OrchestratorService {
         const run = await tx.run.findUnique({ where: { id }, include: { task: true } });
         if (run?.status !== 'fila' || project.status !== 'rodando' || project.paused) return null;
         if (await tx.run.count({ where: { projectId, agent: run.agent, status: 'executando' } })) return null;
+        const kind = run.kind as RunKind;
+        let reserve = 0;
+        if (paid(project.engine, kind)) {
+          // Reserva que sobrou de uma queda: não dá para saber quanto foi, então conta inteira.
+          await tx.run.update({ where: { id }, data: { costMicros: { increment: run.reservedMicros }, reservedMicros: 0 } });
+          const left = micros(config.projectBudgetUsd) - (await spent(tx, projectId));
+          reserve = Math.min(left, micros(config.runBudgetUsd));
+          if (reserve < MIN_RUN_MICROS) {
+            await tx.run.update({ where: { id }, data: { status: 'falhou', error: 'Sem saldo', finishedAt: new Date() } });
+            await this.askHelp({ tx, project, say }, run.task, kind, NO_BUDGET());
+            return null;
+          }
+        }
         const claimed = await tx.run.update({
           where: { id },
-          data: { status: 'executando', attempt: { increment: 1 }, heartbeatAt: new Date() },
+          data: { status: 'executando', attempt: { increment: 1 }, reservedMicros: reserve, heartbeatAt: new Date() },
         });
         const { task } = run;
-        await say({ agent: run.agent as AgentId, ...START[run.kind as RunKind](task.title) });
+        const start = START[kind](task.title);
+        await say({ agent: run.agent as AgentId, ...start, text: start.text + sim(project, kind) });
         const input: RunInput = {
-          runId: id, projectId, kind: run.kind as RunKind, agent: run.agent as AgentId, prompt: project.prompt, round: run.round,
+          runId: id, projectId, kind, engine: project.engine as RunInput['engine'], folder: project.folder, budgetUsd: reserve / 1e6, agent: run.agent as AgentId, prompt: project.prompt, round: run.round,
           task: { key: task.key, title: task.title, acceptance: task.acceptance as string[], paths: task.paths as string[] },
           feedback: task.feedback, lastError: run.error, sessionId: run.sessionId,
         };
@@ -216,11 +243,11 @@ export class OrchestratorService {
     });
   }
 
-  async fail(run: Run, error: string): Promise<void> {
+  async fail(run: Run, error: string, mayRetry = true): Promise<void> {
     await this.step(run.projectId, async (s) => {
       if (!(await this.owns(s.tx, run))) return;
       const failures = run.failures + 1;
-      const retry = failures < MAX_FAILURES;
+      const retry = mayRetry && failures < MAX_FAILURES;
       await s.tx.run.update({
         where: { id: run.id },
         data: { status: retry ? 'fila' : 'falhou', failures, error: error.slice(0, 2000), finishedAt: retry ? null : new Date() },
@@ -270,7 +297,7 @@ export class OrchestratorService {
         const { ok, summary } = output as { ok: boolean; summary: string };
         await s.say(
           ok
-            ? { agent: 'qa', state: 'entregando', target: 'rev', text: `Testes passaram: ${task.title}`, speech: 'Passou tudo, Zu!', stage: 'revisao' }
+            ? { agent: 'qa', state: 'entregando', target: 'rev', text: `Testes passaram: ${task.title}${sim(s.project, kind)}`, speech: sim(s.project, kind) ? 'Finge que testei, Zu!' : 'Passou tudo, Zu!', stage: 'revisao' }
             : { agent: 'qa', state: 'entregando', target: agent, text: `Testes falharam: ${task.title}`, speech: 'Não passou, volta!' },
         );
         await s.say({ agent: 'qa', state: 'cafe', text: '' });
@@ -285,7 +312,12 @@ export class OrchestratorService {
         }
         await s.tx.task.update({ where: { id: task.id }, data: { done: true } });
         const all = await s.tx.task.findMany({ where: { projectId: s.project.id, agent: { not: 'pm' } } });
-        if (all.some((t) => !t.done)) return s.say({ agent: 'rev', state: 'cafe', text: `Aprovou: ${task.title}` });
+        if (all.some((t) => !t.done)) return s.say({ agent: 'rev', state: 'cafe', text: `Aprovou: ${task.title}${sim(s.project, kind)}` });
+        if (s.project.engine === 'claude')
+          return this.ask(s, 'rev', {
+            gate: 'merge', title: 'Confira antes do merge',
+            summary: `Os testes e a revisão ainda são simulados: abra os arquivos e veja se ficou bom. Tarefas feitas: ${all.map((t) => t.title).join(', ')}.`,
+          }, 'Dá uma olhada, chefe?', 'entrega');
         return this.ask(s, 'rev', { gate: 'merge', title: 'Zuleide aprovou o código', summary: `Tarefas revisadas e testadas: ${all.map((t) => t.title).join(', ')}.` }, 'Posso fazer o merge?', 'entrega');
       }
       case 'entrega':
@@ -354,6 +386,15 @@ export class OrchestratorService {
     return result;
   }
 }
+
+/** Gasto do projeto, contando o que está reservado. */
+async function spent(tx: Tx, projectId: string): Promise<number> {
+  const { _sum } = await tx.run.aggregate({ where: { projectId }, _sum: { costMicros: true, reservedMicros: true } });
+  return (_sum.costMicros ?? 0) + (_sum.reservedMicros ?? 0);
+}
+const NO_BUDGET = () =>
+  `O limite de US$ ${config.projectBudgetUsd.toFixed(2)} deste projeto acabou. Para continuar, aumente PROJECT_BUDGET_USD em apps/server/.env, reinicie o app e responda aqui. Ou cancele o projeto`;
+const sim = (project: ProjectRow, kind: RunKind) => (simulated(project.engine, kind) ? ' (simulado)' : '');
 
 const deadline = () => new Date(Date.now() - config.leaseMs);
 

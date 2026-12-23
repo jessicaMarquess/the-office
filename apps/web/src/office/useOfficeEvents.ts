@@ -14,11 +14,18 @@ type Acoes = {
   mudar(acao: 'pause' | 'resume' | 'cancel'): Promise<boolean>;
 };
 const nada = async () => false;
+const AO_VIVO = {
+  fake: 'Ao vivo. As etapas e aprovações são reais, mas o trabalho ainda é de mentira: nenhuma IA está rodando.',
+  claude:
+    'Ao vivo. Neuza e Creusa usam o Claude de verdade. Testes e revisão ainda são simulados.',
+};
 
 export function useOfficeEvents(cena: RefObject<Cena | null>) {
   const [aviso, avisar] = useState('Mande um pedido para começar.');
   const [projeto, setProjeto] = useState<Project | null>(null);
   const acoes = useRef<Acoes>({ enviar: nada, decidir: nada, mudar: nada });
+  // O aviso de "ao vivo" muda conforme o projeto usa IA ou não.
+  const [aoVivo, setAoVivo] = useState(false);
   useEffect(() => {
     let fonte: EventSource | undefined;
     let atual: Project | null = null;
@@ -55,6 +62,7 @@ export function useOfficeEvents(cena: RefObject<Cena | null>) {
         if (n === leitura && e instanceof Falha && e.status === 404) {
           fonte?.close();
           mostrar(null);
+          setAoVivo(false);
           avisar('Mande um pedido para começar.');
         }
       }
@@ -66,13 +74,13 @@ export function useOfficeEvents(cena: RefObject<Cena | null>) {
       const stream = new EventSource(api + '/projects/' + id + '/events');
       fonte = stream;
       stream.onopen = () => {
-        avisar(
-          'Ao vivo. As etapas e aprovações são reais, mas o trabalho ainda é de mentira: nenhuma IA está rodando.',
-        );
+        setAoVivo(true);
         void atualizar(id);
       };
-      stream.onerror = () =>
+      stream.onerror = () => {
+        setAoVivo(false);
         avisar('Sem conexão com o servidor. Tentando de novo...');
+      };
       stream.addEventListener('office', (m) => {
         let data: unknown;
         try {
@@ -90,7 +98,8 @@ export function useOfficeEvents(cena: RefObject<Cena | null>) {
           return;
         }
         cena.current?.receber(e.event);
-        if (e.event.status) void atualizar(id);
+        // Em `entregando` uma etapa acabou: é quando o gasto muda.
+        if (e.event.status || e.event.state === 'entregando') void atualizar(id);
       });
     }
     function lembrar(id: string) {
@@ -109,6 +118,7 @@ export function useOfficeEvents(cena: RefObject<Cena | null>) {
         return true;
       } catch (e) {
         if (atual) void atualizar(atual.id);
+        setAoVivo(false);
         avisar(
           e instanceof Falha
             ? e.message
@@ -169,7 +179,11 @@ export function useOfficeEvents(cena: RefObject<Cena | null>) {
       sair();
     };
   }, [cena]);
-  return { aviso, projeto, acoes };
+  return {
+    aviso: aoVivo && projeto ? AO_VIVO[projeto.engine] : aviso,
+    projeto,
+    acoes,
+  };
 }
 
 class Falha extends Error {

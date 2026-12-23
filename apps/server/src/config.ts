@@ -1,4 +1,6 @@
 import { existsSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { Engine } from '@office/contracts';
 
 if (existsSync('.env')) process.loadEnvFile('.env');
 
@@ -16,6 +18,17 @@ export const config = {
   pollMs: n('POLL_MS', 500),
   /** Voltas de correção antes de chamar a Jessica. */
   maxTries: n('MAX_TRIES', 3),
+  /** Vale para projetos novos; cada projeto guarda o seu. */
+  engine: Engine.parse(process.env.ENGINE ?? 'fake'),
+  deliveriesDir: process.env.ENTREGAS_DIR ?? fileURLToPath(new URL('../../../../jesgas-entregas', import.meta.url)),
+  projectBudgetUsd: n('PROJECT_BUDGET_USD', 2),
+  runBudgetUsd: n('RUN_BUDGET_USD', 0.75),
+  runTimeoutMs: n('RUN_TIMEOUT_MS', 600_000),
+  claudeModel: process.env.CLAUDE_MODEL ?? 'claude-sonnet-5-6',
+  agentImage: process.env.AGENT_IMAGE ?? 'office-agent-claude:local',
+  agentNetwork: process.env.AGENT_NETWORK ?? 'office-agentes',
+  /** Só para testes: roda este comando no lugar do container. */
+  agentCommand: JSON.parse(process.env.AGENT_COMMAND ?? 'null') as string[] | null,
   fakeStepMs: n('FAKE_STEP_MS', 3500),
   /** Resultado por rodada, ex.: {"revisao:api":[false]} reprova só a primeira. */
   fakeScript: JSON.parse(process.env.FAKE_SCRIPT ?? '{"revisao:api":[false]}') as Record<string, boolean[]>,
