@@ -1,29 +1,31 @@
-import { Inject, Injectable, NotFoundException } from '@nestjs/common';
+import { Inject, Injectable } from '@nestjs/common';
 import { NewEvent, type OfficeEvent } from '@office/contracts';
 import { Observable, Subject, filter } from 'rxjs';
 import { Db } from './db.js';
+import type { Prisma } from './generated/client.js';
 
 const PAGE = 500;
 
 @Injectable()
 export class EventsService {
-  private readonly live = new Subject<OfficeEvent>();
+  private readonly live = new Subject<{ projectId: string }>();
 
   constructor(@Inject(Db) private readonly db: Db) {}
 
-  /** Grava o evento e a etapa na mesma transação e só depois avisa quem está ouvindo. */
-  async append(projectId: string, input: NewEvent): Promise<OfficeEvent> {
+  /**
+   * Grava o evento e, se vier, a etapa e a situação do projeto, dentro da transação de quem chamou.
+   * Quem chama precisa ter travado o projeto (lockProject) e avisar com `notify` depois do commit.
+   */
+  async write(tx: Prisma.TransactionClient, projectId: string, input: NewEvent): Promise<void> {
     const event = NewEvent.parse(input);
-    const row = await this.db.$transaction(async (tx) => {
-      // Trava o projeto: sem isso, um seq menor poderia aparecer depois de um maior e se perder na reconexão.
-      const locked = await tx.$queryRaw<unknown[]>`SELECT 1 FROM "Project" WHERE id = ${projectId}::uuid FOR UPDATE`;
-      if (!locked.length) throw new NotFoundException('Projeto não encontrado');
-      if (event.stage) await tx.project.update({ where: { id: projectId }, data: { stage: event.stage } });
-      return tx.event.create({ data: { projectId, payload: event } });
-    });
-    const saved = toOfficeEvent(row);
-    this.live.next(saved);
-    return saved;
+    if (event.stage || event.status)
+      await tx.project.update({ where: { id: projectId }, data: { stage: event.stage, status: event.status } });
+    await tx.event.create({ data: { projectId, payload: event } });
+  }
+
+  /** Diz a quem está ouvindo que há novidade no banco. */
+  notify(projectId: string): void {
+    this.live.next({ projectId });
   }
 
   /**

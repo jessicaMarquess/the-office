@@ -5,6 +5,10 @@ export const AgentState = z.enum([
   'lendo', 'digitando', 'desenhando', 'testando', 'revisando', 'aguardando', 'entregando', 'cafe', 'festa',
 ]);
 export const Stage = z.enum(['plano', 'design', 'codigo', 'revisao', 'entrega', 'concluido']);
+export const ProjectStatus = z.enum(['rodando', 'aguardando', 'concluido', 'cancelado']);
+export const RunKind = z.enum(['plano', 'design', 'codigo', 'testes', 'revisao', 'entrega']);
+export const Gate = z.enum(['plano', 'merge', 'ajuda']);
+export const DevId = z.enum(['dev1', 'dev2']);
 
 /** O que um motor (Claude, Codex, testes) emite. `seq` e `at` só existem depois de gravar. */
 export const NewEvent = z
@@ -16,6 +20,8 @@ export const NewEvent = z
     file: z.string().max(500).optional(),
     target: AgentId.optional(),
     stage: Stage.optional(),
+    /** Presente quando o projeto muda de situação: é o aviso para a tela buscar o projeto de novo. */
+    status: ProjectStatus.optional(),
   })
   .refine((e) => e.state !== 'entregando' || (e.target && e.target !== e.agent), {
     message: 'entregando precisa de target, e ele não pode ser o próprio agente',
@@ -30,10 +36,71 @@ export const OfficeEvent = z.object({
 });
 
 export const CreateProject = z.object({ prompt: z.string().trim().min(1).max(2000) });
+
+/* ---------- o que cada etapa devolve ---------- */
+const short = z.string().trim().min(1).max(200);
+export const PlanTask = z.object({
+  key: z.string().regex(/^[a-z][a-z0-9-]{0,30}$/),
+  agent: z.enum(['design', 'dev1', 'dev2']),
+  title: short,
+  acceptance: z.array(short).min(1).max(8),
+  paths: z.array(short).min(1).max(20),
+});
+const inside = (a: string, b: string) => a === b || a.startsWith(b.replace(/[/*]+$/, '') + '/');
+export const Plan = z
+  .object({ summary: z.string().trim().min(1).max(600), tasks: z.array(PlanTask).min(1).max(8) })
+  .superRefine(({ tasks }, ctx) => {
+    if (new Set(tasks.map((t) => t.key)).size < tasks.length) ctx.addIssue('duas tarefas com a mesma key');
+    if (!tasks.some((t) => t.agent !== 'design')) ctx.addIssue('o plano precisa de pelo menos uma tarefa de dev');
+    if (tasks.filter((t) => t.agent === 'design').length > 1) ctx.addIssue('só uma tarefa de design');
+    for (const a of tasks.filter((t) => t.agent === 'dev1'))
+      for (const b of tasks.filter((t) => t.agent === 'dev2'))
+        for (const x of a.paths)
+          for (const y of b.paths)
+            if (inside(x, y) || inside(y, x)) ctx.addIssue(`${a.key} e ${b.key} disputam ${x}`);
+  });
+export const WorkOutput = z.object({ summary: z.string().max(2000) });
+export const TestOutput = z.object({ ok: z.boolean(), summary: z.string().max(2000) });
+export const ReviewOutput = z
+  .object({
+    approved: z.boolean(),
+    issues: z.array(z.object({ file: z.string().max(500), problem: z.string().max(500), fix: z.string().max(500) })).max(8),
+  })
+  .refine((r) => r.approved === (r.issues.length === 0), 'aprovar exige zero problemas; reprovar exige pelo menos um');
+export const RunOutput = {
+  plano: Plan,
+  design: WorkOutput,
+  codigo: WorkOutput,
+  testes: TestOutput,
+  revisao: ReviewOutput,
+  entrega: WorkOutput,
+} as const;
+
+/* ---------- decisões da Jessica ---------- */
+export const Approval = z.object({
+  id: z.uuid(),
+  gate: Gate,
+  title: z.string(),
+  summary: z.string(),
+  plan: Plan.optional(),
+});
+export const Decision = z.discriminatedUnion('decision', [
+  z.object({ decision: z.literal('aprovado') }),
+  z.object({
+    decision: z.literal('ajustar'),
+    feedback: z.string().trim().min(1).max(1000),
+    /** No merge, quem corrige. */
+    agent: DevId.optional(),
+  }),
+]);
+
 export const Project = z.object({
   id: z.uuid(),
   prompt: z.string(),
   stage: Stage,
+  status: ProjectStatus,
+  paused: z.boolean(),
+  approval: Approval.nullable(),
   createdAt: z.iso.datetime(),
 });
 
@@ -44,3 +111,10 @@ export type NewEvent = z.infer<typeof NewEvent>;
 export type OfficeEvent = z.infer<typeof OfficeEvent>;
 export type CreateProject = z.infer<typeof CreateProject>;
 export type Project = z.infer<typeof Project>;
+export type ProjectStatus = z.infer<typeof ProjectStatus>;
+export type RunKind = z.infer<typeof RunKind>;
+export type Gate = z.infer<typeof Gate>;
+export type Plan = z.infer<typeof Plan>;
+export type PlanTask = z.infer<typeof PlanTask>;
+export type Approval = z.infer<typeof Approval>;
+export type Decision = z.infer<typeof Decision>;

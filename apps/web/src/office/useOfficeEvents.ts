@@ -1,27 +1,76 @@
 import { useEffect, useRef, useState, type RefObject } from 'react';
-import { OfficeEvent, Project } from '../../../../packages/contracts/src';
+import {
+  OfficeEvent,
+  Project,
+  type Decision,
+} from '../../../../packages/contracts/src';
 import type { montar } from './scene';
 
 const api = process.env.NEXT_PUBLIC_API_URL ?? 'http://127.0.0.1:4000';
 type Cena = ReturnType<typeof montar>;
+type Acoes = {
+  enviar(prompt: string): Promise<boolean>;
+  decidir(decisao: Decision): Promise<boolean>;
+  mudar(acao: 'pause' | 'resume' | 'cancel'): Promise<boolean>;
+};
+const nada = async () => false;
+
 export function useOfficeEvents(cena: RefObject<Cena | null>) {
   const [aviso, avisar] = useState('Mande um pedido para começar.');
-  const enviar = useRef<(prompt: string) => void>(() => {});
+  const [projeto, setProjeto] = useState<Project | null>(null);
+  const acoes = useRef<Acoes>({ enviar: nada, decidir: nada, mudar: nada });
   useEffect(() => {
     let fonte: EventSource | undefined;
-    let pedido: AbortController | undefined;
-    let projeto: string | undefined;
+    let atual: Project | null = null;
+    let ouvindo: string | undefined;
     let ultimo = 0;
+    let vivo = true;
+    let leitura = 0;
+
+    function mostrar(p: Project | null) {
+      if (!vivo) return;
+      atual = p;
+      setProjeto(p);
+    }
+    async function pedir(caminho: string, corpo?: unknown, chave?: string) {
+      const resposta = await fetch(api + caminho, {
+        method: corpo === undefined ? 'GET' : 'POST',
+        headers: {
+          'content-type': 'application/json',
+          ...(chave ? { 'idempotency-key': chave } : {}),
+        },
+        body: corpo === undefined ? undefined : JSON.stringify(corpo),
+      });
+      const dados: unknown = await resposta.json().catch(() => null);
+      if (resposta.ok) return Project.parse(dados);
+      throw new Falha(resposta.status, dados);
+    }
+    /** Só a leitura mais nova vale: uma resposta atrasada não desfaz a tela. */
+    async function atualizar(id: string) {
+      const n = ++leitura;
+      try {
+        const p = await pedir('/projects/' + id);
+        if (n === leitura) mostrar(p);
+      } catch (e) {
+        if (n === leitura && e instanceof Falha && e.status === 404) {
+          fonte?.close();
+          mostrar(null);
+          avisar('Mande um pedido para começar.');
+        }
+      }
+    }
     function ouvir(id: string) {
       fonte?.close();
-      if (projeto !== id) ultimo = 0;
-      projeto = id;
+      if (ouvindo !== id) ultimo = 0;
+      ouvindo = id;
       const stream = new EventSource(api + '/projects/' + id + '/events');
       fonte = stream;
-      stream.onopen = () =>
+      stream.onopen = () => {
         avisar(
-          'Ao vivo: os eventos vêm do servidor. Nesta fase eles são uma gravação, sem IA rodando.',
+          'Ao vivo. As etapas e aprovações são reais, mas o trabalho ainda é de mentira: nenhuma IA está rodando.',
         );
+        void atualizar(id);
+      };
       stream.onerror = () =>
         avisar('Sem conexão com o servidor. Tentando de novo...');
       stream.addEventListener('office', (m) => {
@@ -37,67 +86,102 @@ export function useOfficeEvents(cena: RefObject<Cena | null>) {
         if (e.projectId !== id || e.seq <= ultimo) return;
         ultimo = e.seq;
         cena.current?.receber(e.event);
+        if (e.event.status) void atualizar(id);
       });
     }
+    function lembrar(id: string) {
+      try {
+        localStorage.setItem('projeto', id);
+      } catch {
+        /* Continua sem retomada. */
+      }
+      ouvir(id);
+    }
+    async function tentar(acao: () => Promise<Project>) {
+      try {
+        const p = await acao();
+        leitura++;
+        mostrar(p);
+        return true;
+      } catch (e) {
+        if (atual) void atualizar(atual.id);
+        avisar(
+          e instanceof Falha
+            ? e.message
+            : 'Não consegui falar com o servidor em ' + api + '. Ele está rodando?',
+        );
+        return false;
+      }
+    }
+
+    acoes.current = {
+      enviar: (prompt) =>
+        tentar(async () => {
+          try {
+            const p = await pedir('/projects', { prompt }, crypto.randomUUID());
+            cena.current?.novo(prompt);
+            lembrar(p.id);
+            return p;
+          } catch (e) {
+            // Já há um projeto andando, talvez aberto em outra aba: mostra ele.
+            if (!(e instanceof Falha) || !e.projeto) throw e;
+            const p = await pedir('/projects/' + e.projeto);
+            cena.current?.novo(p.prompt);
+            lembrar(p.id);
+            return p;
+          }
+        }),
+      decidir: async (decisao) => {
+        const id = atual?.approval?.id;
+        return id
+          ? tentar(() => pedir('/approvals/' + id + '/decision', decisao))
+          : false;
+      },
+      mudar: async (acao) => {
+        const id = atual?.id;
+        return id ? tentar(() => pedir('/projects/' + id + '/' + acao, {})) : false;
+      },
+    };
+
     try {
       const salvo = Project.shape.id.safeParse(localStorage.getItem('projeto'));
       if (salvo.success) ouvir(salvo.data);
     } catch {
       /* O navegador pode bloquear o armazenamento local. */
     }
-    enviar.current = async (prompt) => {
-      pedido?.abort();
-      pedido = new AbortController();
-      const { signal } = pedido;
-      try {
-        const resposta = await fetch(api + '/projects', {
-          method: 'POST',
-          signal,
-          headers: {
-            'content-type': 'application/json',
-            'idempotency-key': crypto.randomUUID(),
-          },
-          body: JSON.stringify({ prompt }),
-        });
-        if (!resposta.ok) throw new Error();
-        const { id } = Project.pick({ id: true }).parse(await resposta.json());
-        if (signal.aborted) return;
-        cena.current?.novo(prompt);
-        ouvir(id);
-        try {
-          localStorage.setItem('projeto', id);
-        } catch {
-          /* Continua sem retomada. */
-        }
-        const replay = await fetch(api + '/projects/' + id + '/replay', {
-          method: 'POST',
-          signal,
-        });
-        if (!replay.ok) throw new Error();
-      } catch {
-        if (!signal.aborted)
-          avisar(
-            'Não consegui iniciar o projeto em ' +
-              api +
-              '. O servidor está rodando?',
-          );
-      }
-    };
     function sair() {
-      pedido?.abort();
       fonte?.close();
       fonte = undefined;
     }
     function voltar(e: PageTransitionEvent) {
-      if (e.persisted && projeto) ouvir(projeto);
+      if (e.persisted && ouvindo) ouvir(ouvindo);
     }
     window.addEventListener('pagehide', sair);
     window.addEventListener('pageshow', voltar);
     return () => {
+      vivo = false;
       window.removeEventListener('pagehide', sair);
       window.removeEventListener('pageshow', voltar);
       sair();
     };
   }, [cena]);
-  return { aviso, enviar };
+  return { aviso, projeto, acoes };
+}
+
+class Falha extends Error {
+  readonly projeto?: string;
+  constructor(
+    readonly status: number,
+    dados: unknown,
+  ) {
+    const d = (dados ?? {}) as { message?: unknown; projectId?: unknown };
+    super(
+      Array.isArray(d.message)
+        ? d.message.join('. ')
+        : typeof d.message === 'string'
+          ? d.message
+          : 'O servidor recusou o pedido.',
+    );
+    if (typeof d.projectId === 'string') this.projeto = d.projectId;
+  }
 }

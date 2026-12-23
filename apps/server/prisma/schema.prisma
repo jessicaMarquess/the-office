@@ -8,12 +8,17 @@ datasource db {
 }
 
 model Project {
-  id             String   @id @default(uuid()) @db.Uuid
+  id             String     @id @default(uuid()) @db.Uuid
   prompt         String
-  stage          String   @default("plano")
-  idempotencyKey String?  @unique
-  createdAt      DateTime @default(now())
+  stage          String     @default("plano")
+  status         String     @default("rodando")
+  paused         Boolean    @default(false)
+  idempotencyKey String?    @unique
+  createdAt      DateTime   @default(now())
   events         Event[]
+  tasks          Task[]
+  runs           Run[]
+  approvals      Approval[]
 }
 
 model Event {
@@ -24,4 +29,66 @@ model Event {
   project   Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
 
   @@index([projectId, seq])
+}
+
+/// `round` só cresce e identifica cada volta; `tries` conta as voltas desde a última palavra da Jessica.
+model Task {
+  id         String   @id @default(uuid()) @db.Uuid
+  projectId  String   @db.Uuid
+  key        String
+  agent      String
+  title      String
+  acceptance Json
+  paths      Json
+  done       Boolean  @default(false)
+  round      Int      @default(1)
+  tries      Int      @default(1)
+  feedback   String?
+  createdAt  DateTime @default(now())
+  project    Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  runs       Run[]
+
+  @@unique([projectId, key])
+}
+
+/// Também é a fila: status fila, executando, concluida, falhou ou cancelada.
+model Run {
+  id          String    @id @default(uuid()) @db.Uuid
+  projectId   String    @db.Uuid
+  taskId      String    @db.Uuid
+  agent       String
+  kind        String
+  round       Int
+  status      String    @default("fila")
+  attempt     Int       @default(0)
+  failures    Int       @default(0)
+  output      Json?
+  error       String?
+  sessionId   String?
+  heartbeatAt DateTime?
+  createdAt   DateTime  @default(now())
+  finishedAt  DateTime?
+  project     Project   @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  task        Task      @relation(fields: [taskId], references: [id], onDelete: Cascade)
+
+  @@unique([taskId, kind, round])
+  @@index([status, createdAt])
+}
+
+model Approval {
+  id        String    @id @default(uuid()) @db.Uuid
+  projectId String    @db.Uuid
+  gate      String
+  title     String
+  summary   String
+  data      Json?
+  taskId    String?   @db.Uuid
+  kind      String?
+  decision  String?
+  feedback  String?
+  createdAt DateTime  @default(now())
+  decidedAt DateTime?
+  project   Project   @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@index([projectId, decision])
 }

@@ -4,13 +4,25 @@ import { NestFactory } from '@nestjs/core';
 import { config } from './config.js';
 import { Db } from './db.js';
 import { EventsService } from './events.service.js';
-import { ProjectsController } from './projects.controller.js';
-import { ReplayService } from './replay.service.js';
+import { ExecutorService } from './orchestrator/executor.service.js';
+import { OrchestratorService } from './orchestrator/orchestrator.service.js';
+import { ApprovalsController, ProjectsController } from './projects.controller.js';
+import { FakeRunner } from './runners/fake.runner.js';
+import { RUNNERS, type Runners } from './runners/runner.js';
 
-@Module({ controllers: [ProjectsController], providers: [Db, EventsService, ReplayService] })
+const fake = new FakeRunner();
+const runners: Runners = { plano: fake, design: fake, codigo: fake, testes: fake, revisao: fake, entrega: fake };
+
+@Module({
+  controllers: [ProjectsController, ApprovalsController],
+  providers: [Db, EventsService, OrchestratorService, ExecutorService, { provide: RUNNERS, useValue: runners }],
+})
 class AppModule {}
 
-const app = await NestFactory.create(AppModule, { logger: ['error', 'warn', 'log'] });
+const app = await NestFactory.create(AppModule, {
+  logger: ['error', 'warn', 'log'],
+  forceCloseConnections: true, // o SSE fica aberto e seguraria o desligamento
+});
 app.enableCors({ origin: config.webOrigins });
 app.enableShutdownHooks();
 await app.listen(config.port, '127.0.0.1');
