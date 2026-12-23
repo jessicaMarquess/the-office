@@ -1,18 +1,14 @@
 import {
-  BadRequestException, Body, Controller, Get, Headers, HttpCode, Inject, Injectable, NotFoundException, Param, ParseUUIDPipe, Post, Sse,
+  BadRequestException, Body, Controller, Get, Headers, HttpCode, Inject, Injectable, Param, ParseUUIDPipe, Post, Sse,
   type ArgumentMetadata, type MessageEvent,
 } from '@nestjs/common';
-import { CreateProject, type Project } from '@office/contracts';
+import { CreateProject, Decision, type Project } from '@office/contracts';
+import type { ZodType } from 'zod';
 import { type Observable, interval, map, merge } from 'rxjs';
 import { config } from './config.js';
-import { Db } from './db.js';
 import { EventsService } from './events.service.js';
-import { ReplayService } from './replay.service.js';
+import { OrchestratorService } from './orchestrator/orchestrator.service.js';
 
-type Row = { id: string; prompt: string; stage: string; createdAt: Date };
-const toProject = (p: Row): Project => ({
-  id: p.id, prompt: p.prompt, stage: p.stage as Project['stage'], createdAt: p.createdAt.toISOString(),
-});
 
 /** Os eventos saem do banco com o id em minúsculas; a URL precisa bater com eles. */
 @Injectable()
@@ -23,38 +19,57 @@ class ProjectIdPipe extends ParseUUIDPipe {
   }
 }
 
+function read<T>(schema: ZodType<T>, body: unknown): T {
+  const input = schema.safeParse(body);
+  if (!input.success) throw new BadRequestException(input.error.issues.map((i) => i.message));
+  return input.data;
+}
+
+@Controller('approvals')
+export class ApprovalsController {
+  constructor(@Inject(OrchestratorService) private readonly orchestrator: OrchestratorService) {}
+
+  @Post(':id/decision')
+  @HttpCode(200)
+  decide(@Param('id', ParseUUIDPipe) id: string, @Body() body: unknown): Promise<Project> {
+    return this.orchestrator.decide(id, read(Decision, body));
+  }
+}
+
 @Controller('projects')
 export class ProjectsController {
   constructor(
-    @Inject(Db) private readonly db: Db,
     @Inject(EventsService) private readonly events: EventsService,
-    @Inject(ReplayService) private readonly replay: ReplayService,
+    @Inject(OrchestratorService) private readonly orchestrator: OrchestratorService,
   ) {}
 
   @Post()
-  async create(@Body() body: unknown, @Headers('idempotency-key') key?: string): Promise<Project> {
-    const input = CreateProject.safeParse(body);
-    if (!input.success) throw new BadRequestException(input.error.issues.map((i) => i.message));
+  create(@Body() body: unknown, @Headers('idempotency-key') key?: string): Promise<Project> {
     if (key !== undefined && !key.trim()) throw new BadRequestException('Idempotency-Key vazia');
-    const data = { prompt: input.data.prompt, idempotencyKey: key ?? null };
-    if (!key) return toProject(await this.db.project.create({ data }));
-    // ON CONFLICT DO NOTHING: dois cliques simultâneos caem no mesmo projeto.
-    await this.db.project.createMany({ data: [data], skipDuplicates: true });
-    return toProject(await this.db.project.findUniqueOrThrow({ where: { idempotencyKey: key } }));
+    return this.orchestrator.create(read(CreateProject, body).prompt, key);
   }
 
   @Get(':id')
-  async get(@Param('id', ProjectIdPipe) id: string): Promise<Project> {
-    const p = await this.db.project.findUnique({ where: { id } });
-    if (!p) throw new NotFoundException('Projeto não encontrado');
-    return toProject(p);
+  get(@Param('id', ProjectIdPipe) id: string): Promise<Project> {
+    return this.orchestrator.get(id);
   }
 
-  @Post(':id/replay')
-  @HttpCode(202)
-  async start(@Param('id', ProjectIdPipe) id: string) {
-    await this.get(id);
-    return { started: this.replay.start(id) };
+  @Post(':id/pause')
+  @HttpCode(200)
+  pause(@Param('id', ProjectIdPipe) id: string): Promise<Project> {
+    return this.orchestrator.setPaused(id, true);
+  }
+
+  @Post(':id/resume')
+  @HttpCode(200)
+  resume(@Param('id', ProjectIdPipe) id: string): Promise<Project> {
+    return this.orchestrator.setPaused(id, false);
+  }
+
+  @Post(':id/cancel')
+  @HttpCode(200)
+  cancel(@Param('id', ProjectIdPipe) id: string): Promise<Project> {
+    return this.orchestrator.cancel(id);
   }
 
   @Sse(':id/events')

@@ -1,27 +1,20 @@
-// Sobe o servidor compilado contra o PostgreSQL de DATABASE_URL.
-import test, { before, after } from 'node:test';
+import test, { before, after, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { Subject } from 'rxjs';
 import { EventsService } from '../dist/events.service.js';
+import { startServer, testDb } from './helpers.mjs';
 
 const PORT = 4099;
 const API = `http://127.0.0.1:${PORT}`;
-let server;
+let db, server;
+const post = (...args) => server.post(...args);
 
 before(async () => {
-  server = spawn('node', ['dist/main.js'], { env: { ...process.env, PORT, REPLAY_SPEED: '200', SSE_PING_MS: '100' }, stdio: ['ignore', 'ignore', 'inherit'] });
-  for (let i = 0; i < 100; i++) {
-    if (await fetch(API).then(() => true, () => false)) return;
-    await new Promise((r) => setTimeout(r, 100));
-  }
-  throw new Error('servidor não subiu');
+  db = await testDb();
+  server = await startServer(db.url, PORT, { SSE_PING_MS: '100' });
 });
-after(() => server.kill());
-
-const post = (path, body, headers = {}) =>
-  fetch(API + path, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body ?? {}) });
+after(async () => { await server.stop(); await db.drop(); });
+afterEach(async () => { await db.rows('DELETE FROM "Project"'); });
 
 /** Lê o stream até `until` devolver true. */
 async function read(id, until, lastId) {
@@ -42,17 +35,17 @@ async function read(id, until, lastId) {
   }
   return got;
 }
-const cafeFinal = (g) => g.length > 20 && g.at(-1).event.agent === 'rev' && g.at(-1).event.state === 'cafe';
+/** O último evento antes de esperar a Jessica. */
+const esperando = (g) => g.at(-1).event.state === 'aguardando';
 
 test('o stream entrega tudo em ordem e retoma de onde parou, sem buraco nem repetição', async () => {
   const p = await (await post('/projects', { prompt: 'landing page' })).json();
-  assert.equal((await post(`/projects/${p.id}/replay`)).status, 202);
-  const parte1 = await read(p.id, (g) => g.length === 5);
-  const parte2 = await read(p.id, cafeFinal, parte1.at(-1).seq);
-  const tudo = await read(p.id, cafeFinal);
+  const parte1 = await read(p.id, (g) => g.length === 2);
+  const parte2 = await read(p.id, esperando, parte1.at(-1).seq);
+  const tudo = await read(p.id, esperando);
   assert.deepEqual([...parte1, ...parte2].map((e) => e.seq), tudo.map((e) => e.seq));
   assert.deepEqual(tudo.map((e) => e.seq), tudo.map((e) => e.seq).toSorted((a, b) => a - b));
-  assert.equal((await (await fetch(`${API}/projects/${p.id}`)).json()).stage, 'concluido');
+  assert.ok(tudo.length > 2);
 });
 
 test('clique duplo não cria dois projetos', async () => {
@@ -69,8 +62,7 @@ test('pedido vazio, id inválido e projeto inexistente são recusados', async ()
 
 test('o ping não muda o ponto de retomada', async () => {
   const p = await (await post('/projects', { prompt: 'ping' })).json();
-  await post(`/projects/${p.id}/replay`);
-  const ultimo = (await read(p.id, cafeFinal)).at(-1).seq;
+  const ultimo = (await read(p.id, esperando)).at(-1).seq;
   const stop = new AbortController();
   const res = await fetch(`${API}/projects/${p.id}/events`, { signal: stop.signal, headers: { 'last-event-id': String(ultimo) } });
   let texto = '';
@@ -89,14 +81,12 @@ test('avisos que chegam fora de ordem não perdem evento', async () => {
   const linha = (n) => ({ seq: BigInt(n), projectId, at: new Date(), payload: { agent: 'pm', state: 'lendo', text: String(n) } });
   const db = { event: { findMany: async ({ where }) => linhas.filter((l) => l.seq > where.seq.gt) } };
   const s = new EventsService(db);
-  assert.ok(s.live instanceof Subject);
   const got = [];
   const sub = s.stream(projectId, 0).subscribe((e) => got.push(e.seq));
   await new Promise((r) => setTimeout(r, 20));
   linhas.push(linha(1), linha(2));
-  const aviso = (n) => ({ seq: n, projectId, at: new Date().toISOString(), event: linha(n).payload });
-  s.live.next(aviso(2));
-  s.live.next(aviso(1));
+  s.notify(projectId);
+  s.notify(projectId);
   await new Promise((r) => setTimeout(r, 20));
   sub.unsubscribe();
   assert.deepEqual(got, [1, 2]);
@@ -104,10 +94,12 @@ test('avisos que chegam fora de ordem não perdem evento', async () => {
 
 test('id em maiúsculas recebe os eventos ao vivo', async () => {
   const p = await (await post('/projects', { prompt: 'maiusculas' })).json();
-  const lendo = read(p.id.toUpperCase(), cafeFinal);
+  const a = (await server.until(p.id, (x) => x.approval)).approval;
+  const antes = (await read(p.id, esperando)).length;
+  const lendo = read(p.id.toUpperCase(), (g) => g.length > antes && esperando(g));
   await new Promise((r) => setTimeout(r, 200));
-  await post(`/projects/${p.id}/replay`);
-  assert.ok(cafeFinal(await lendo));
+  await server.decide(a.id, { decision: 'ajustar', feedback: 'de novo' });
+  assert.ok(esperando(await lendo));
 });
 
 test('chave de idempotência vazia é recusada', async () => {

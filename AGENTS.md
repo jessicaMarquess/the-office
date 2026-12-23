@@ -4,7 +4,7 @@ Escritório em pixel art onde agentes de IA trabalham de verdade. O código coor
 
 ## Onde fica
 - `packages/contracts`: tipos e validação (Zod). Todo dado que cruza processos passa por aqui.
-- `apps/server`: NestJS, eventos em PostgreSQL e SSE. Injeção sempre com `@Inject(Classe)`.
+- `apps/server`: NestJS. `orchestrator/` decide, `runners/` executa, eventos em PostgreSQL e SSE. Injeção sempre com `@Inject(Classe)`.
 - `apps/web`: Next.js. A cena está em `src/office`: posições em `palette.ts`, salas em `building.ts`. Tudo cabe em 100dvh, sem rolagem da página.
 - `docs/plano.md`: quem faz o quê. `docs/tarefas/`: uma ficha por tarefa.
 

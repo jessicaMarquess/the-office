@@ -1,0 +1,376 @@
+import { BadRequestException, ConflictException, Inject, Injectable, NotFoundException } from '@nestjs/common';
+import {
+  type AgentId, AgentId as AgentIds, type Decision, type Gate, type NewEvent, type Notice, Plan, type Project, type RunKind, RunOutput,
+} from '@office/contracts';
+import { Subject } from 'rxjs';
+import { config } from '../config.js';
+import { Db } from '../db.js';
+import { EventsService } from '../events.service.js';
+import type { Approval, Prisma, Project as ProjectRow, Run, Task } from '../generated/client.js';
+import type { RunInput } from '../runners/runner.js';
+
+type Tx = Prisma.TransactionClient;
+type Step = { tx: Tx; project: ProjectRow; say(event: NewEvent | Notice): Promise<void> };
+
+const ACTIVE = ['rodando', 'aguardando'];
+const MAX_FAILURES = 2;
+const CREATE_LOCK = 730_123;
+const NAMES: Record<AgentId, string> = { pm: 'Neuza', design: 'Adalberto', dev1: 'Creusa', dev2: 'Genivaldo', qa: 'Waldisney', rev: 'Zuleide' };
+
+/**
+ * A máquina de estados. Toda mudança passa por `step`: trava o projeto, grava estado, próxima execução e
+ * eventos na mesma transação e só então avisa. Se o servidor cair, ou tudo valeu ou nada valeu.
+ */
+@Injectable()
+export class OrchestratorService {
+  /** Há algo novo na fila. */
+  readonly wake = new Subject<void>();
+  /** Projeto cancelado: o executor interrompe o que estiver rodando. */
+  readonly cancelled = new Subject<string>();
+
+  constructor(
+    @Inject(Db) private readonly db: Db,
+    @Inject(EventsService) private readonly events: EventsService,
+  ) {}
+
+  /* ---------- pedidos da Jessica ---------- */
+
+  async create(prompt: string, idempotencyKey?: string): Promise<Project> {
+    const id = await this.db.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(${CREATE_LOCK})`;
+      if (idempotencyKey) {
+        const same = await tx.project.findUnique({ where: { idempotencyKey } });
+        if (same) return same.id;
+      }
+      const active = await tx.project.findFirst({ where: { status: { in: ACTIVE } } });
+      if (active) throw new ConflictException({ message: 'Já existe um projeto em andamento', projectId: active.id });
+      const project = await tx.project.create({ data: { prompt, idempotencyKey } });
+      const task = await tx.task.create({
+        data: { projectId: project.id, key: '_plano', agent: 'pm', title: 'Plano do projeto', acceptance: [], paths: [] },
+      });
+      await this.queue(tx, task, 'plano');
+      return project.id;
+    });
+    this.wake.next();
+    return this.get(id);
+  }
+
+  async get(id: string): Promise<Project> {
+    // Projeto e aprovação são duas consultas: a foto única evita ver "rodando" com aprovação já pendente.
+    const p = await this.db.$transaction(
+      (tx) => tx.project.findUnique({
+        where: { id },
+        include: { approvals: { where: { decision: null }, orderBy: { createdAt: 'asc' }, take: 1 } },
+      }),
+      { isolationLevel: 'RepeatableRead' },
+    );
+    if (!p) throw new NotFoundException('Projeto não encontrado');
+    const a = p.approvals[0];
+    return {
+      id: p.id,
+      prompt: p.prompt,
+      stage: p.stage as Project['stage'],
+      status: p.status as Project['status'],
+      paused: p.paused,
+      approval: a
+        ? { id: a.id, gate: a.gate as Gate, title: a.title, summary: a.summary, plan: a.data ? Plan.parse(a.data) : undefined }
+        : null,
+      createdAt: p.createdAt.toISOString(),
+    };
+  }
+
+  async setPaused(id: string, paused: boolean): Promise<Project> {
+    await this.step(id, async ({ tx, project, say }) => {
+      if (!ACTIVE.includes(project.status)) throw new ConflictException('O projeto já terminou');
+      if (project.paused === paused) return;
+      await tx.project.update({ where: { id }, data: { paused } });
+      await say({ notice: paused ? 'pausado' : 'retomado' });
+    });
+    return this.get(id);
+  }
+
+  async cancel(id: string): Promise<Project> {
+    await this.step(id, async ({ tx, project, say }) => {
+      if (project.status === 'cancelado') return;
+      if (project.status === 'concluido') throw new ConflictException('O projeto já foi concluído');
+      const now = new Date();
+      await tx.run.updateMany({ where: { projectId: id, status: { in: ['fila', 'executando'] } }, data: { status: 'cancelada', finishedAt: now } });
+      await tx.approval.updateMany({ where: { projectId: id, decision: null }, data: { decision: 'cancelado', decidedAt: now } });
+      for (const agent of AgentIds.options) await say({ agent, state: 'cafe', text: '', status: 'cancelado' });
+    });
+    this.cancelled.next(id);
+    return this.get(id);
+  }
+
+  async decide(approvalId: string, input: Decision): Promise<Project> {
+    const found = await this.db.approval.findUnique({ where: { id: approvalId } });
+    if (!found) throw new NotFoundException('Aprovação não encontrada');
+    await this.step(found.projectId, async (s) => {
+      const a = await s.tx.approval.findUniqueOrThrow({ where: { id: approvalId } });
+      const feedback = input.decision === 'ajustar' ? input.feedback : null;
+      const agent = (a.gate === 'merge' && input.decision === 'ajustar' && input.agent) || null;
+      if (a.decision) {
+        if (a.decision === input.decision && a.feedback === feedback && a.agent === agent) return; // clique repetido
+        throw new ConflictException('Esta decisão já foi tomada');
+      }
+      if (a.gate === 'ajuda' && input.decision === 'aprovado') throw new BadRequestException('Diga o que a equipe deve fazer');
+      if (a.gate === 'merge' && input.decision === 'ajustar' && !input.agent) throw new BadRequestException('Escolha quem faz o ajuste');
+
+      await s.tx.approval.update({ where: { id: a.id }, data: { decision: input.decision, feedback, agent, decidedAt: new Date() } });
+      if (!(await s.tx.approval.count({ where: { projectId: s.project.id, decision: null } })))
+        await s.tx.project.update({ where: { id: s.project.id }, data: { status: 'rodando' } });
+
+      if (input.decision === 'ajustar') await this.adjust(s, a, input);
+      else if (a.gate === 'plano') await this.planApproved(s);
+      else await this.mergeApproved(s);
+    });
+    return this.get(found.projectId);
+  }
+
+  private async adjust(s: Step, a: Approval, input: Extract<Decision, { decision: 'ajustar' }>) {
+    if (a.gate === 'merge') {
+      const task = await s.tx.task.findFirst({ where: { projectId: s.project.id, agent: input.agent }, orderBy: { createdAt: 'desc' } });
+      if (!task) throw new BadRequestException(`${NAMES[input.agent!]} não tem tarefa neste projeto`);
+      await s.say({ agent: 'rev', state: 'cafe', text: '', status: 'rodando' });
+      return this.again(s, task, 'codigo', input.feedback, 1);
+    }
+    const task = await s.tx.task.findUniqueOrThrow({ where: { id: a.taskId! } });
+    const kind = a.kind as RunKind;
+    await s.say({ agent: agentFor(task, kind), state: 'lendo', text: 'Lendo o que você pediu', speech: 'Deixa comigo!', status: await this.status(s) });
+    await this.again(s, task, kind, input.feedback, 1);
+  }
+
+  private async planApproved(s: Step) {
+    const tasks = await s.tx.task.findMany({ where: { projectId: s.project.id, agent: { not: 'pm' } }, orderBy: { createdAt: 'asc' } });
+    const design = tasks.find((t) => t.agent === 'design');
+    if (design) {
+      await s.say({ agent: 'pm', state: 'entregando', target: 'design', text: 'Passando o briefing', speech: 'Adalberto, é com você!', stage: 'design', status: 'rodando' });
+      await this.queue(s.tx, design, 'design');
+    } else await this.startCoding(s, 'pm', tasks);
+    await s.say({ agent: 'pm', state: 'cafe', text: '' });
+  }
+
+  private async startCoding(s: Step, from: AgentId, tasks: Task[]) {
+    const devs = tasks.filter((t) => t.agent !== 'design');
+    for (const agent of new Set(devs.map((t) => t.agent as AgentId)))
+      await s.say({ agent: from, state: 'entregando', target: agent, text: `Passando a tarefa para ${NAMES[agent]}`, speech: `É com você, ${NAMES[agent]}!`, stage: 'codigo', status: 'rodando' });
+    for (const t of devs) await this.queue(s.tx, t, 'codigo');
+  }
+
+  private async mergeApproved(s: Step) {
+    const task = await s.tx.task.findFirstOrThrow({ where: { projectId: s.project.id, key: '_plano' } });
+    await s.tx.run.create({ data: { projectId: s.project.id, taskId: task.id, agent: 'rev', kind: 'entrega', round: await this.nextRound(s, task, 'entrega') } });
+    await s.say({ agent: 'rev', state: 'lendo', text: 'Preparando a entrega', stage: 'entrega', status: 'rodando' });
+  }
+
+  /* ---------- fila ---------- */
+
+  /** Pega a próxima execução liberada. Cada personagem faz uma coisa por vez. */
+  async claim(): Promise<{ run: Run; input: RunInput } | null> {
+    const waiting = await this.db.run.findMany({
+      where: { status: 'fila', project: { status: 'rodando', paused: false } },
+      orderBy: { createdAt: 'asc' },
+      take: 20,
+    });
+    for (const { id, projectId } of waiting) {
+      const got = await this.step(projectId, async ({ tx, project, say }) => {
+        const run = await tx.run.findUnique({ where: { id }, include: { task: true } });
+        if (run?.status !== 'fila' || project.status !== 'rodando' || project.paused) return null;
+        if (await tx.run.count({ where: { projectId, agent: run.agent, status: 'executando' } })) return null;
+        const claimed = await tx.run.update({
+          where: { id },
+          data: { status: 'executando', attempt: { increment: 1 }, heartbeatAt: new Date() },
+        });
+        const { task } = run;
+        await say({ agent: run.agent as AgentId, ...START[run.kind as RunKind](task.title) });
+        const input: RunInput = {
+          runId: id, projectId, kind: run.kind as RunKind, agent: run.agent as AgentId, prompt: project.prompt, round: run.round,
+          task: { key: task.key, title: task.title, acceptance: task.acceptance as string[], paths: task.paths as string[] },
+          feedback: task.feedback, lastError: run.error, sessionId: run.sessionId,
+        };
+        return { run: claimed, input };
+      }, false);
+      if (got) return got;
+    }
+    return null;
+  }
+
+  /** Evento de uma execução. Devolve false se ela já não vale (cancelada ou assumida por outro). */
+  async report(run: Run, event: NewEvent): Promise<boolean> {
+    return this.step(run.projectId, async ({ tx, say }) => {
+      if (!(await this.owns(tx, run))) return false;
+      await say(event);
+      return true;
+    }, false);
+  }
+
+  async finish(run: Run, raw: unknown): Promise<void> {
+    const parsed = RunOutput[run.kind as RunKind].safeParse(raw);
+    if (!parsed.success)
+      return this.fail(run, 'Resposta fora do formato: ' + parsed.error.issues.map((i) => `${i.path.join('.')} ${i.message}`).join('; '));
+    await this.step(run.projectId, async (s) => {
+      if (!(await this.owns(s.tx, run))) return;
+      await s.tx.run.update({ where: { id: run.id }, data: { status: 'concluida', output: parsed.data, error: null, finishedAt: new Date() } });
+      const task = await s.tx.task.findUniqueOrThrow({ where: { id: run.taskId } });
+      await this.next(s, task, run.kind as RunKind, parsed.data);
+    });
+  }
+
+  async fail(run: Run, error: string): Promise<void> {
+    await this.step(run.projectId, async (s) => {
+      if (!(await this.owns(s.tx, run))) return;
+      const failures = run.failures + 1;
+      const retry = failures < MAX_FAILURES;
+      await s.tx.run.update({
+        where: { id: run.id },
+        data: { status: retry ? 'fila' : 'falhou', failures, error: error.slice(0, 2000), finishedAt: retry ? null : new Date() },
+      });
+      if (retry) return;
+      const task = await s.tx.task.findUniqueOrThrow({ where: { id: run.taskId } });
+      await this.askHelp(s, task, run.kind as RunKind, error);
+    });
+  }
+
+  /** Execuções que passaram do prazo sem dar sinal. */
+  expired(): Promise<Run[]> {
+    return this.db.run.findMany({ where: { status: 'executando', heartbeatAt: { lt: deadline() } } });
+  }
+
+  /** Volta para a fila com o mesmo id e a mesma sessão, se ainda estiver sem sinal depois de travar o projeto. */
+  async reclaim(run: Run): Promise<void> {
+    await this.step(run.projectId, async ({ tx }) => {
+      if (!(await this.owns(tx, run))) return;
+      await tx.run.updateMany({ where: { id: run.id, heartbeatAt: { lt: deadline() } }, data: { status: 'fila' } });
+    }, false);
+  }
+
+  /* ---------- o que vem depois de cada etapa ---------- */
+
+  private async next(s: Step, task: Task, kind: RunKind, output: unknown) {
+    const agent = task.agent as AgentId;
+    switch (kind) {
+      case 'plano': {
+        const plan = output as Plan;
+        await s.tx.task.deleteMany({ where: { projectId: s.project.id, agent: { not: 'pm' } } });
+        // createdAt em ordem: as tarefas seguem a ordem do plano.
+        for (const [i, t] of plan.tasks.entries())
+          await s.tx.task.create({ data: { ...t, projectId: s.project.id, createdAt: new Date(Date.now() + i) } });
+        return this.ask(s, 'pm', { gate: 'plano', title: 'Neuza terminou o plano', summary: plan.summary, data: plan, taskId: task.id, kind }, 'Chefe, aprova?');
+      }
+      case 'design': {
+        await s.tx.task.update({ where: { id: task.id }, data: { done: true } });
+        await this.startCoding(s, 'design', await s.tx.task.findMany({ where: { projectId: s.project.id, agent: { not: 'pm' } }, orderBy: { createdAt: 'asc' } }));
+        return s.say({ agent: 'design', state: 'cafe', text: '' });
+      }
+      case 'codigo':
+        await s.say({ agent, state: 'entregando', target: 'qa', text: `Mandando para os testes: ${task.title}`, speech: 'Testa pra mim?' });
+        await s.say({ agent, state: 'cafe', text: '' });
+        return this.queue(s.tx, task, 'testes');
+      case 'testes': {
+        const { ok, summary } = output as { ok: boolean; summary: string };
+        await s.say(
+          ok
+            ? { agent: 'qa', state: 'entregando', target: 'rev', text: `Testes passaram: ${task.title}`, speech: 'Passou tudo, Zu!', stage: 'revisao' }
+            : { agent: 'qa', state: 'entregando', target: agent, text: `Testes falharam: ${task.title}`, speech: 'Não passou, volta!' },
+        );
+        await s.say({ agent: 'qa', state: 'cafe', text: '' });
+        return ok ? this.queue(s.tx, task, 'revisao') : this.fix(s, task, `Os testes falharam: ${summary}`);
+      }
+      case 'revisao': {
+        const { approved, issues } = output as { approved: boolean; issues: { file: string; problem: string; fix: string }[] };
+        if (!approved) {
+          await s.say({ agent: 'rev', state: 'entregando', target: agent, text: `Pediu correção: ${issues[0]!.problem}`, speech: 'Falta corrigir isso aqui' });
+          await s.say({ agent: 'rev', state: 'cafe', text: '' });
+          return this.fix(s, task, issues.map((i) => `${i.file}: ${i.problem}. ${i.fix}`).join('\n'));
+        }
+        await s.tx.task.update({ where: { id: task.id }, data: { done: true } });
+        const all = await s.tx.task.findMany({ where: { projectId: s.project.id, agent: { not: 'pm' } } });
+        if (all.some((t) => !t.done)) return s.say({ agent: 'rev', state: 'cafe', text: `Aprovou: ${task.title}` });
+        return this.ask(s, 'rev', { gate: 'merge', title: 'Zuleide aprovou o código', summary: `Tarefas revisadas e testadas: ${all.map((t) => t.title).join(', ')}.` }, 'Posso fazer o merge?', 'entrega');
+      }
+      case 'entrega':
+        for (const a of AgentIds.options)
+          await s.say({ agent: a, state: 'festa', text: a === 'pm' ? 'Projeto entregue' : 'Comemorando', stage: 'concluido', status: 'concluido' });
+    }
+  }
+
+  private async fix(s: Step, task: Task, feedback: string) {
+    if (task.tries >= config.maxTries) return this.askHelp(s, task, 'codigo', feedback);
+    await this.again(s, task, 'codigo', feedback, task.tries + 1);
+  }
+
+  private async again(s: Step, task: Task, kind: RunKind, feedback: string, tries: number) {
+    const updated = await s.tx.task.update({ where: { id: task.id }, data: { round: { increment: 1 }, tries, feedback, done: false } });
+    await this.queue(s.tx, updated, kind);
+  }
+
+  private askHelp(s: Step, task: Task, kind: RunKind, reason: string) {
+    const who = agentFor(task, kind);
+    return this.ask(s, who, { gate: 'ajuda', title: `${NAMES[who]} precisa de ajuda`, summary: `${task.title}. ${reason}`.slice(0, 1500), taskId: task.id, kind }, 'Travei aqui, chefe');
+  }
+
+  private async ask(s: Step, agent: AgentId, data: Omit<Prisma.ApprovalUncheckedCreateInput, 'projectId'>, speech: string, stage?: NewEvent['stage']) {
+    await s.tx.approval.create({ data: { ...data, projectId: s.project.id } });
+    await s.say({ agent, state: 'aguardando', text: 'Esperando você', speech, stage, status: 'aguardando' });
+  }
+
+  /* ---------- apoio ---------- */
+
+  private queue(tx: Tx, task: Task, kind: RunKind) {
+    return tx.run.create({ data: { projectId: task.projectId, taskId: task.id, agent: agentFor(task, kind), kind, round: task.round } });
+  }
+
+  private async nextRound(s: Step, task: Task, kind: RunKind) {
+    return 1 + (await s.tx.run.count({ where: { taskId: task.id, kind } }));
+  }
+
+  private async status(s: Step) {
+    return (await s.tx.project.findUniqueOrThrow({ where: { id: s.project.id } })).status as Project['status'];
+  }
+
+  private async owns(tx: Tx, run: Run) {
+    return !!(await tx.run.count({ where: { id: run.id, status: 'executando', attempt: run.attempt } }));
+  }
+
+  /** Sempre trava o projeto primeiro: é o que evita deadlock e mantém o seq dos eventos em ordem. */
+  private async step<T>(projectId: string, work: (s: Step) => Promise<T>, wake = true): Promise<T> {
+    const result = await this.db.$transaction(async (tx) => {
+      const locked = await tx.$queryRaw<unknown[]>`SELECT 1 FROM "Project" WHERE id = ${projectId}::uuid FOR UPDATE`;
+      if (!locked.length) throw new NotFoundException('Projeto não encontrado');
+      const project = await tx.project.findUniqueOrThrow({ where: { id: projectId } });
+      return work({
+        tx,
+        project,
+        say: (event) =>
+        this.events.write(
+          tx,
+          projectId,
+          'notice' in event ? event : { ...event, text: clip(event.text, 300), speech: event.speech && clip(event.speech, 60) },
+        ),
+      });
+    });
+    this.events.notify(projectId);
+    if (wake) this.wake.next();
+    return result;
+  }
+}
+
+const deadline = () => new Date(Date.now() - config.leaseMs);
+
+/** O balão e o diário são curtos; o texto inteiro fica na tarefa e na aprovação. */
+const clip = (text: string, max: number) => (text.length > max ? text.slice(0, max - 1) + '…' : text);
+
+function agentFor(task: Task, kind: RunKind): AgentId {
+  if (kind === 'testes') return 'qa';
+  if (kind === 'revisao' || kind === 'entrega') return 'rev';
+  return task.agent as AgentId;
+}
+
+const START: Record<RunKind, (title: string) => Pick<NewEvent, 'state' | 'text' | 'speech' | 'stage'>> = {
+  plano: () => ({ state: 'lendo', text: 'Lendo o pedido', speech: 'Deixa eu ler o pedido', stage: 'plano' }),
+  design: (t) => ({ state: 'lendo', text: `Começando: ${t}` }),
+  codigo: (t) => ({ state: 'lendo', text: `Lendo a tarefa: ${t}` }),
+  testes: (t) => ({ state: 'testando', text: `Testando: ${t}` }),
+  revisao: (t) => ({ state: 'revisando', text: `Revisando: ${t}` }),
+  entrega: () => ({ state: 'lendo', text: 'Fazendo a entrega' }),
+};

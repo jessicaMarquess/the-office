@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import { equipe, ids, sprites } from '../src/office/characters';
 import { R } from '../src/office/palette';
 import { inicial, montar } from '../src/office/scene';
+import Pedido from './Pedido';
 import { useOfficeEvents } from '../src/office/useOfficeEvents';
 
 const etapas = ['Plano', 'Design', 'Código', 'Revisão', 'Entrega'];
@@ -16,7 +17,7 @@ export default function Office() {
   const [falas, setFalas] = useState<
     Record<string, { texto: string; pede: boolean }>
   >({});
-  const { aviso, enviar } = useOfficeEvents(cena);
+  const { aviso, projeto, acoes } = useOfficeEvents(cena);
   useEffect(() => {
     const { boneco, carimba } = sprites();
     time.current?.querySelectorAll('canvas').forEach((cv, i) => {
@@ -54,7 +55,7 @@ export default function Office() {
           <h1>Escritório da Jesga</h1>
           <div>
             <button id="pausa" onClick={() => cena.current?.pausa()}>
-              {painel.parado ? 'Continuar' : 'Pausar'}
+              {painel.parado ? 'Voltar cena' : 'Congelar cena'}
             </button>
             <button
               id="veloc"
@@ -80,31 +81,7 @@ export default function Office() {
         ))}
       </section>
       <main>
-        <form
-          id="ordem"
-          onSubmit={(e) => {
-            e.preventDefault();
-            const prompt = String(
-              new FormData(e.currentTarget).get('prompt') ?? '',
-            ).trim();
-            if (!prompt) return;
-            enviar.current(prompt);
-            e.currentTarget.reset();
-          }}
-        >
-          <label className="px" htmlFor="projeto">
-            O que a equipe vai construir?
-          </label>
-          <input
-            id="projeto"
-            name="prompt"
-            maxLength={80}
-            autoComplete="off"
-            placeholder="Ex.: landing page de uma cafeteria"
-            required
-          />
-          <button className="go">Mandar fazer</button>
-        </form>
+        <Pedido projeto={projeto} acoes={acoes} />
         <ol id="etapas">
           {etapas.map((nome, i) => (
             <li

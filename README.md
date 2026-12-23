@@ -8,7 +8,8 @@ pnpm dev          # abra http://127.0.0.1:3000
 pnpm check        # compila e testa (banco ligado)
 ```
 
-Hoje os eventos são uma gravação tocada pelo servidor. Nenhuma IA roda dentro do app ainda.
+Etapas, aprovações, pausa e retomada são reais. O trabalho dos agentes ainda é fingido: nenhuma IA roda dentro do app.
+Os testes criam e apagam um banco próprio, sem tocar no seu.
 
 ## Claude e Codex no mesmo projeto
 

@@ -1,0 +1,194 @@
+'use client';
+import { useState, type RefObject } from 'react';
+import type { Decision, Project } from '../../../packages/contracts/src';
+import { equipe } from '../src/office/characters';
+import type { useOfficeEvents } from '../src/office/useOfficeEvents';
+
+type Acoes = ReturnType<typeof useOfficeEvents>['acoes'];
+
+/** Pedido novo, projeto andando ou decisão pendente: sempre no mesmo lugar do painel. */
+export default function Pedido({
+  projeto,
+  acoes,
+}: {
+  projeto: Project | null;
+  acoes: Acoes;
+}) {
+  const [ocupado, setOcupado] = useState(false);
+  async function fazer(acao: () => Promise<boolean>) {
+    if (ocupado) return false;
+    setOcupado(true);
+    try {
+      return await acao();
+    } finally {
+      setOcupado(false);
+    }
+  }
+  const ativo =
+    projeto?.status === 'rodando' || projeto?.status === 'aguardando';
+  if (!projeto || !ativo) return <Novo acoes={acoes} fazer={fazer} ocupado={ocupado} />;
+  return (
+    <>
+      {projeto.approval && (
+        <Decisao
+          key={projeto.approval.id}
+          aprovacao={projeto.approval}
+          acoes={acoes}
+          fazer={fazer}
+          ocupado={ocupado}
+        />
+      )}
+      <section id="andamento" aria-label="Projeto em andamento">
+        <p>
+          <b>{projeto.paused ? 'Equipe pausada: ' : 'Fazendo: '}</b>
+          {projeto.prompt}
+        </p>
+        <div>
+          <button
+            disabled={ocupado}
+            onClick={() =>
+              fazer(() =>
+                acoes.current.mudar(projeto.paused ? 'resume' : 'pause'),
+              )
+            }
+          >
+            {projeto.paused ? 'Continuar projeto' : 'Pausar projeto'}
+          </button>
+          <Cancelar
+            ocupado={ocupado}
+            cancelar={() => fazer(() => acoes.current.mudar('cancel'))}
+          />
+        </div>
+      </section>
+    </>
+  );
+}
+
+type Comum = {
+  acoes: RefObject<Acoes['current']>;
+  fazer: (acao: () => Promise<boolean>) => Promise<boolean>;
+  ocupado: boolean;
+};
+
+function Novo({ acoes, fazer, ocupado }: Comum) {
+  return (
+    <form
+      id="ordem"
+      onSubmit={async (e) => {
+        e.preventDefault();
+        const form = e.currentTarget;
+        const prompt = String(new FormData(form).get('prompt') ?? '').trim();
+        if (prompt && (await fazer(() => acoes.current.enviar(prompt))))
+          form.reset();
+      }}
+    >
+      <label className="px" htmlFor="projeto">
+        O que a equipe vai construir?
+      </label>
+      <input
+        id="projeto"
+        name="prompt"
+        maxLength={2000}
+        autoComplete="off"
+        placeholder="Ex.: landing page de uma cafeteria"
+        required
+      />
+      <button className="go" disabled={ocupado}>
+        Mandar fazer
+      </button>
+    </form>
+  );
+}
+
+function Decisao({
+  aprovacao: a,
+  acoes,
+  fazer,
+  ocupado,
+}: Comum & { aprovacao: NonNullable<Project['approval']> }) {
+  const [texto, setTexto] = useState('');
+  const [quem, setQuem] = useState<'dev1' | 'dev2'>('dev1');
+  const decidir = (d: Decision) => fazer(() => acoes.current.decidir(d));
+  return (
+    <section id="pedido" aria-live="polite">
+      <h2>{a.title}</h2>
+      <p>{a.summary}</p>
+      {a.plan && (
+        <ul>
+          {a.plan.tasks.map((t) => (
+            <li key={t.key}>
+              <b>{equipe[t.agent].nome}:</b> {t.title}
+              <small>{t.acceptance.join('. ')}</small>
+            </li>
+          ))}
+        </ul>
+      )}
+      {a.gate !== 'ajuda' && (
+        <button
+          className="sim"
+          disabled={ocupado}
+          onClick={() => decidir({ decision: 'aprovado' })}
+        >
+          {a.gate === 'plano' ? 'Aprovar o plano' : 'Aprovar o merge'}
+        </button>
+      )}
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          const feedback = texto.trim();
+          if (feedback)
+            void decidir({
+              decision: 'ajustar',
+              feedback,
+              ...(a.gate === 'merge' ? { agent: quem } : {}),
+            });
+        }}
+      >
+        {a.gate === 'merge' && (
+          <select
+            id="quem"
+            aria-label="Quem faz o ajuste"
+            value={quem}
+            onChange={(e) =>
+              setQuem(e.target.value === 'dev2' ? 'dev2' : 'dev1')
+            }
+          >
+            <option value="dev1">{equipe.dev1.nome} faz o ajuste</option>
+            <option value="dev2">{equipe.dev2.nome} faz o ajuste</option>
+          </select>
+        )}
+        <input
+          id="ajuste"
+          value={texto}
+          maxLength={1000}
+          autoComplete="off"
+          aria-label={a.gate === 'ajuda' ? 'O que a equipe deve fazer' : 'O que você quer mudar'}
+          placeholder={a.gate === 'ajuda' ? 'O que fazer?' : 'O que mudar?'}
+          onChange={(e) => setTexto(e.target.value)}
+        />
+        <button disabled={ocupado || !texto.trim()}>
+          {a.gate === 'ajuda' ? 'Tentar de novo' : 'Pedir ajuste'}
+        </button>
+      </form>
+    </section>
+  );
+}
+
+function Cancelar({
+  cancelar,
+  ocupado,
+}: {
+  cancelar: () => Promise<boolean>;
+  ocupado: boolean;
+}) {
+  const [certeza, setCerteza] = useState(false);
+  return (
+    <button
+      disabled={ocupado}
+      onBlur={() => setCerteza(false)}
+      onClick={() => (certeza ? void cancelar() : setCerteza(true))}
+    >
+      {certeza ? 'Cancelar mesmo?' : 'Cancelar projeto'}
+    </button>
+  );
+}
