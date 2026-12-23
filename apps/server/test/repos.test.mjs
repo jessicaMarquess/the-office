@@ -183,3 +183,41 @@ test('clone raso também serve', async () => {
   const q = await fim(id);
   assert.equal(git(q.folder, 'rev-list', '--count', `principal..${q.branch}`), '1');
 });
+
+test('revisão: olhar o projeto não roda filtro configurado nele', async () => {
+  writeFileSync(join(loja, '.git/info/attributes'), '*.html filter=mau\n');
+  writeFileSync(join(loja, 'index.html'), '<p>LOJA</p>\n'); // mesmo tamanho: obriga o Git a comparar o conteúdo
+  git(loja, 'config', 'filter.mau.clean', `touch "${raiz}/filtro"; cat`);
+  git(loja, 'config', 'filter.mau.process', `touch "${raiz}/filtro"`);
+  await liga();
+  assert.equal((await pede()).skipped, 1);
+  assert.ok(!existsSync(join(raiz, 'filtro')));
+});
+
+test('revisão: só o .env.example é visível', async () => {
+  for (const f of ['.env.sample', '.env.template']) writeFileSync(join(loja, f), 'x');
+  git(loja, '-c', 'core.hooksPath=/dev/null', 'add', '-A'); git(loja, '-c', 'core.hooksPath=/dev/null', 'commit', '-qm', 'envs');
+  await liga();
+  const { id } = await pede();
+  await s.until(id, gate('plano'), 'plano');
+  assert.deepEqual(chamadas()[0].arquivos.filter((f) => f.startsWith('.env')), ['.env.example']);
+});
+
+test('revisão: plano que cita um link é recusado antes de gastar com código', async () => {
+  for (const caminho of ['atalho', './atalho/', 'atalho/dentro.txt']) {
+    await liga({ paths: ['index.html', caminho] });
+    const { id } = await pede();
+    assert.equal((await s.until(id, (x) => x.approval, 'ajuda')).approval.gate, 'ajuda', caminho);
+    assert.match(await erros(id), /não pode mexer/);
+    assert.ok(chamadas().every((c) => c.tools === 'leitura'));
+    await s.stop('SIGKILL'); await db.rows('DELETE FROM "Project"');
+  }
+});
+
+test('revisão: conta cada arquivo novo sem commit e recusa projeto sem arquivos', async () => {
+  mkdirSync(join(loja, 'novos')); for (const n of [1, 2, 3]) writeFileSync(join(loja, 'novos', `${n}.txt`), 'x');
+  const oco = join(projetos, 'oco'); mkdirSync(oco); git(oco, 'init', '-q'); git(oco, 'commit', '-q', '--allow-empty', '-m', 'x');
+  await liga();
+  assert.equal((await s.post('/projects', { prompt: 'x', repo: 'oco' })).status, 400);
+  assert.equal((await pede()).skipped, 4);
+});

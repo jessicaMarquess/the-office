@@ -45,13 +45,14 @@ export class ClaudeRunner implements AgentRunner {
   private async work(input: RunInput, ctx: RunContext, spending: { started: boolean }): Promise<unknown> {
     if (input.kind === 'plano') {
       const { repo, folder } = input;
-      const read = repo && folder ? (await prepare(folder, input.projectId, input.runId, repo)).dir : undefined;
-      const plan = Plan.parse(await this.ask(planPrompt(input), input, ctx, spending, read));
+      const copy = repo && folder ? await prepare(folder, input.projectId, input.runId, repo) : undefined;
+      const plan = Plan.parse(await this.ask(planPrompt(input), input, ctx, spending, copy?.dir));
       const other = plan.tasks.find((t) => t.agent !== 'dev1');
       if (other) throw new Error(`A tarefa ${other.key} precisa ser da dev1`);
       if (repo)
         for (const path of plan.tasks.flatMap((t) => t.paths)) {
-          if (isSecret(path)) throw new Error(`O plano não pode mexer em ${path}`);
+          const clean = path.replace(/^(\.\/)+/, '').replace(/\/+$/, '');
+          if (isSecret(clean) || copy?.hidden.some((h) => clean === h || clean.startsWith(h + '/'))) throw new Error(`O plano não pode mexer em ${path}`);
           if (toRegExp(path).test('qualquer/coisa.xyz')) throw new Error(`"${path}" libera o projeto inteiro: diga quais arquivos ou pastas`);
         }
       return plan;

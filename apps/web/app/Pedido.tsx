@@ -111,7 +111,7 @@ function Novo({ acoes, fazer, ocupado }: Comum) {
     let vivo = true;
     const ler = () =>
       void buscarRepos().then((lista) => {
-        if (vivo) setRepos(lista);
+        if (vivo && lista) setRepos(lista);
       });
     ler();
     window.addEventListener('focus', ler);
@@ -120,7 +120,8 @@ function Novo({ acoes, fazer, ocupado }: Comum) {
       window.removeEventListener('focus', ler);
     };
   }, []);
-  const escolhido = repos.includes(repo) ? repo : '';
+  // A escolha nunca muda sozinha: se o projeto sumiu, o servidor recusa o pedido.
+  const opcoes = repo && !repos.includes(repo) ? [repo, ...repos] : repos;
   return (
     <form
       id="ordem"
@@ -128,24 +129,24 @@ function Novo({ acoes, fazer, ocupado }: Comum) {
         e.preventDefault();
         const form = e.currentTarget;
         const prompt = String(new FormData(form).get('prompt') ?? '').trim();
-        if (prompt && (await fazer(() => acoes.current.enviar(prompt, escolhido || undefined))))
+        if (prompt && (await fazer(() => acoes.current.enviar(prompt, repo || undefined))))
           form.reset();
       }}
     >
       <label className="px" htmlFor="projeto">
-        {escolhido
-          ? `O que a equipe vai mudar em ${escolhido}?`
+        {repo
+          ? `O que a equipe vai mudar em ${repo}?`
           : 'O que a equipe vai construir?'}
       </label>
-      {repos.length > 0 && (
+      {opcoes.length > 0 && (
         <select
           id="onde"
           aria-label="Em qual projeto"
-          value={escolhido}
+          value={repo}
           onChange={(e) => setRepo(e.target.value)}
         >
           <option value="">Projeto novo</option>
-          {repos.map((r) => (
+          {opcoes.map((r) => (
             <option key={r}>{r}</option>
           ))}
         </select>
@@ -156,7 +157,7 @@ function Novo({ acoes, fazer, ocupado }: Comum) {
         maxLength={2000}
         autoComplete="off"
         placeholder={
-          escolhido
+          repo
             ? 'Ex.: adicionar um filtro por data na lista'
             : 'Ex.: landing page de uma cafeteria'
         }
@@ -165,7 +166,7 @@ function Novo({ acoes, fazer, ocupado }: Comum) {
       <button className="go" disabled={ocupado}>
         Mandar fazer
       </button>
-      {escolhido && (
+      {repo && (
         <small className="cuidado">
           O código lido vai para a API da Anthropic e gasta crédito. Ninguém
           roda nem testa o projeto: confira antes de juntar.

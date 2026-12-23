@@ -16,13 +16,13 @@ type Acoes = {
 };
 const nada = async () => false;
 
-/** Projetos que já existem. Vazia no modo simulado ou sem servidor. */
-export async function buscarRepos(): Promise<string[]> {
+/** Projetos que já existem. Vazia no modo simulado; `null` quando não deu para saber. */
+export async function buscarRepos(): Promise<string[] | null> {
   try {
     const resposta = await fetch(api + '/repos');
-    return resposta.ok ? Repos.parse(await resposta.json()) : [];
+    return resposta.ok ? Repos.parse(await resposta.json()) : null;
   } catch {
-    return [];
+    return null;
   }
 }
 const AO_VIVO = {

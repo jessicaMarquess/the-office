@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { access, lstat, mkdir, readdir, rename, rm } from 'node:fs/promises';
+import { access, lstat, mkdir, readdir, realpath, rename, rm } from 'node:fs/promises';
 import { basename, dirname, join, relative } from 'node:path';
 import { promisify } from 'node:util';
 import { BadRequestException } from '@nestjs/common';
@@ -52,7 +52,9 @@ export async function listRepos(): Promise<string[]> {
 
 /** O nome só vale se estiver na lista: nenhum caminho vem de fora. */
 async function findRepo(name: string): Promise<string | null> {
-  return (await listRepos()).includes(name) ? repoPath(name) : null;
+  if (!(await listRepos()).includes(name)) return null;
+  const path = repoPath(name);
+  return (await realpath(path).catch(() => '')) === path ? path : null;
 }
 
 /** Confere se dá para trabalhar no projeto e marca o ponto de partida. Não muda nada nele. */
@@ -64,17 +66,24 @@ export async function openRepo(name: string): Promise<{ base: string; folder: st
   if (!base) throw new BadRequestException('Esse projeto ainda não tem nenhum commit');
   const files = (await gitAt(at, ['ls-tree', '-r', '-l', '-z', base])).split('\0').filter(Boolean);
   const bytes = files.reduce((sum, f) => sum + (Number(f.split('\t')[0]!.trim().split(/\s+/)[3]) || 0), 0);
+  if (!files.length) throw new BadRequestException('Esse projeto ainda não tem nenhum arquivo salvo no Git');
   if (files.length > MAX_REPO_FILES || bytes > MAX_REPO_BYTES)
     throw new BadRequestException(`Projeto grande demais: ${files.length} arquivos e ${Math.round(bytes / 1024 / 1024)} MB. O limite é ${MAX_REPO_FILES} arquivos e 200 MB`);
-  const dirty = (await gitAt(at, ['status', '--porcelain', '-z', '--no-renames', '--ignore-submodules=all'], { tree: dir })).split('\0').filter(Boolean);
+  const dirty = (await gitAt(at, ['status', '--porcelain', '-z', '--no-renames', '--untracked-files=all', '--ignore-submodules=all'], { tree: dir, off: await filters(at) })).split('\0').filter(Boolean);
   const slug = basename(name).replace(/[^A-Za-z0-9._-]+/g, '-');
   return { base, folder: freeFolder(`.repos/${slug}`), skipped: dirty.length };
+}
+
+/** Filtros são programas que o repositório manda o Git rodar. Vazio desliga. */
+async function filters(gitDir: string): Promise<[string, string][]> {
+  const keys = await gitAt(gitDir, ['config', '--includes', '-z', '--name-only', '--get-regexp', '^filter\\..*\\.(clean|smudge|process|required)$']).catch(() => '');
+  return [...new Set(keys.split('\0').filter(Boolean))].map((key) => [key, key.endsWith('.required') ? 'false' : '']);
 }
 
 const SECRET = [/^\.env/i, /\.(pem|key)$/i, /^id_(rsa|ed25519)/i];
 /** Nome com cara de segredo. O agente não vê nem mexe. */
 export const isSecret = (path: string) =>
-  !/(^|\/)\.env\.(example|sample|template)$/i.test(path) && path.split('/').some((part) => SECRET.some((r) => r.test(part)));
+  !/(^|\/)\.env\.example$/i.test(path) && path.split('/').some((part) => SECRET.some((r) => r.test(part)));
 
 /** Segredos, links e submódulos do último commit, no formato que o `update-index` lê de volta. */
 async function protectedEntries(folder: string): Promise<{ line: string; path: string }[]> {
@@ -107,12 +116,12 @@ export async function deliverToRepo(folder: string, repo: Repo): Promise<string>
 /* ---------- pasta de trabalho ---------- */
 
 /** Deixa a pasta de trabalho igual ao último commit. Se esta execução já tinha gravado o dela, devolve o resumo. */
-export async function prepare(folder: string, projectId: string, runId: string, repo: Repo | null): Promise<{ done: string | null; dir: string }> {
+export async function prepare(folder: string, projectId: string, runId: string, repo: Repo | null): Promise<{ done: string | null; dir: string; hidden: string[] }> {
   await ensureRepo(folder, projectId, repo);
   const dir = workDir(folder);
   const last = await git(folder, ['log', '-1', '--format=%(trailers:key=Execucao,valueonly)%x00%b', BRANCH]);
   const [owner = '', body = ''] = last.split('\0');
-  if (owner.trim() === runId) return { done: body.replace(/\n*Execucao: .*\s*$/, '').trim() || 'Pronto', dir };
+  if (owner.trim() === runId) return { done: body.replace(/\n*Execucao: .*\s*$/, '').trim() || 'Pronto', dir, hidden: [] };
   await rm(dir, { recursive: true, force: true });
   await rm(indexFile(folder), { force: true });
   await mkdir(dir, { recursive: true });
@@ -124,7 +133,7 @@ export async function prepare(folder: string, projectId: string, runId: string, 
     const { changed } = await stage(folder, dir, kept);
     if (changed.length) throw new NeedsHelp(`Não consegui copiar o projeto sem alterar arquivos: ${changed.slice(0, 5).join(', ')}`);
   }
-  return { done: null, dir };
+  return { done: null, dir, hidden: kept.map((k) => k.path) };
 }
 
 /** Põe a pasta no índice, devolve os protegidos ao lugar e diz o que mudou. */
@@ -230,7 +239,7 @@ function git(folder: string, args: string[], tree?: string, stdin?: string): Pro
   return gitAt(join(finalDir(folder), '.git'), args, { tree, stdin, index: tree === workDir(folder) ? indexFile(folder) : undefined });
 }
 
-async function gitAt(gitDir: string, args: string[], { tree, stdin, index }: { tree?: string; stdin?: string; index?: string } = {}): Promise<string> {
+async function gitAt(gitDir: string, args: string[], { tree, stdin, index, off = [] }: { tree?: string; stdin?: string; index?: string; off?: [string, string][] } = {}): Promise<string> {
   const running = run('git', [`--git-dir=${gitDir}`, ...(tree ? [`--work-tree=${tree}`] : []), ...args], {
     cwd: tree,
     maxBuffer: 64 * 1024 * 1024,
@@ -243,11 +252,7 @@ async function gitAt(gitDir: string, args: string[], { tree, stdin, index }: { t
       // Nada da configuração da máquina, nenhum hook e nenhum programa configurado no repositório para vigiar arquivos.
       GIT_CONFIG_NOSYSTEM: '1',
       GIT_CONFIG_GLOBAL: '/dev/null',
-      GIT_CONFIG_COUNT: '2',
-      GIT_CONFIG_KEY_0: 'core.hooksPath',
-      GIT_CONFIG_VALUE_0: '/dev/null',
-      GIT_CONFIG_KEY_1: 'core.fsmonitor',
-      GIT_CONFIG_VALUE_1: 'false',
+      ...settings([['core.hooksPath', '/dev/null'], ['core.fsmonitor', 'false'], ...off]),
       GIT_AUTHOR_NAME: 'Escritório da Jesga', GIT_AUTHOR_EMAIL: 'equipe@escritorio.invalid',
       GIT_COMMITTER_NAME: 'Escritório da Jesga', GIT_COMMITTER_EMAIL: 'equipe@escritorio.invalid',
     },
@@ -256,3 +261,6 @@ async function gitAt(gitDir: string, args: string[], { tree, stdin, index }: { t
   running.child.stdin?.end(stdin);
   return (await running).stdout;
 }
+
+const settings = (list: [string, string][]) =>
+  Object.fromEntries([['GIT_CONFIG_COUNT', String(list.length)], ...list.flatMap(([key, value], i) => [[`GIT_CONFIG_KEY_${i}`, key], [`GIT_CONFIG_VALUE_${i}`, value]])]);
