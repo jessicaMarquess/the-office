@@ -2,7 +2,7 @@
 
 | Tarefa | Quem faz | Quem revisa | Depende de | Situação |
 |---|---|---|---|---|
-| T01 Base: contrato, servidor, stream e cena ao vivo | Claude | Codex | | pronta, falta revisar |
+| T01 Base: contrato, servidor, stream e cena ao vivo | Claude | Codex | | revisada pelo Codex, 4 pontos corrigidos |
 | T02 Cena em módulos TypeScript | Codex | Claude | T01 | a fazer |
 | T03 Orquestrador e aprovações | Claude | Codex | T01 | a fazer |
 | T04 TestRunner (Waldisney) | Codex | Claude | T01 | a fazer |

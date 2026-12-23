@@ -45,7 +45,7 @@ else
     autor=claude; onde="$raiz"
     alvo="Revise o código atual do repositório"
   else
-    git -C "$raiz" show-ref -q --verify "refs/heads/$branch" || { echo "A tarefa $tarefa ainda não foi feita." >&2; exit 1; }
+    git -C "$raiz" show-ref -q --verify "refs/heads/$branch" || { echo "A tarefa $tarefa ainda não foi feita. Primeiro: pnpm agente fazer <claude|codex> $tarefa" >&2; exit 1; }
     autor="$(git -C "$raiz" log -1 --format='%(trailers:key=Agente,valueonly)' "$branch" | tr -d '[:space:]')"; onde="$pasta"
     alvo="Revise só o que mudou em 'git diff $base...$branch'"
   fi

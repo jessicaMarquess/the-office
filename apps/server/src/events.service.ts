@@ -26,37 +26,44 @@ export class EventsService {
     return saved;
   }
 
-  /** Entrega o que já foi gravado depois de `after` e continua ao vivo, sem buraco nem repetição. */
+  /**
+   * Entrega o que já foi gravado depois de `after` e continua ao vivo.
+   * O aviso só diz "tem novidade": a ordem vem sempre do banco, porque avisos podem chegar trocados.
+   */
   stream(projectId: string, after: number): Observable<OfficeEvent> {
     return new Observable((out) => {
       let last = after;
-      let waiting: OfficeEvent[] | null = [];
-      const send = (e: OfficeEvent) => {
-        if (e.seq <= last) return;
-        last = e.seq;
-        out.next(e);
-      };
-      const sub = this.live
-        .pipe(filter((e) => e.projectId === projectId))
-        .subscribe((e) => (waiting ? waiting.push(e) : send(e)));
+      let reading = false;
+      let again = false;
 
-      void (async () => {
+      const drain = async () => {
+        again = true;
+        if (reading) return;
+        reading = true;
         try {
-          for (;;) {
+          while (again && !out.closed) {
+            again = false;
             const rows = await this.db.event.findMany({
               where: { projectId, seq: { gt: BigInt(last) } },
               orderBy: { seq: 'asc' },
               take: PAGE,
             });
-            rows.forEach((r) => send(toOfficeEvent(r)));
-            if (rows.length < PAGE || out.closed) break;
+            for (const row of rows) {
+              const event = toOfficeEvent(row);
+              last = event.seq;
+              out.next(event);
+            }
+            if (rows.length === PAGE) again = true;
           }
-          waiting?.sort((a, b) => a.seq - b.seq).forEach(send);
-          waiting = null;
         } catch (err) {
           out.error(err);
+        } finally {
+          reading = false;
         }
-      })();
+      };
+
+      const sub = this.live.pipe(filter((e) => e.projectId === projectId)).subscribe(() => void drain());
+      void drain();
       return () => sub.unsubscribe();
     });
   }

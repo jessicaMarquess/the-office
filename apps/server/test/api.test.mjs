@@ -3,13 +3,15 @@ import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
+import { Subject } from 'rxjs';
+import { EventsService } from '../dist/events.service.js';
 
 const PORT = 4099;
 const API = `http://127.0.0.1:${PORT}`;
 let server;
 
 before(async () => {
-  server = spawn('node', ['dist/main.js'], { env: { ...process.env, PORT, REPLAY_SPEED: '200' }, stdio: ['ignore', 'ignore', 'inherit'] });
+  server = spawn('node', ['dist/main.js'], { env: { ...process.env, PORT, REPLAY_SPEED: '200', SSE_PING_MS: '100' }, stdio: ['ignore', 'ignore', 'inherit'] });
   for (let i = 0; i < 100; i++) {
     if (await fetch(API).then(() => true, () => false)) return;
     await new Promise((r) => setTimeout(r, 100));
@@ -63,4 +65,51 @@ test('pedido vazio, id inválido e projeto inexistente são recusados', async ()
   assert.equal((await post('/projects', { prompt: ' ' })).status, 400);
   assert.equal((await fetch(`${API}/projects/abc`)).status, 400);
   assert.equal((await fetch(`${API}/projects/${randomUUID()}/events`)).status, 404);
+});
+
+test('o ping não muda o ponto de retomada', async () => {
+  const p = await (await post('/projects', { prompt: 'ping' })).json();
+  await post(`/projects/${p.id}/replay`);
+  const ultimo = (await read(p.id, cafeFinal)).at(-1).seq;
+  const stop = new AbortController();
+  const res = await fetch(`${API}/projects/${p.id}/events`, { signal: stop.signal, headers: { 'last-event-id': String(ultimo) } });
+  let texto = '';
+  for await (const c of res.body.pipeThrough(new TextDecoderStream())) {
+    texto += c;
+    if (texto.split(': ping').length > 3) break;
+  }
+  stop.abort();
+  const ids = [...texto.matchAll(/^id: (.*)$/gm)].map((m) => m[1]);
+  assert.deepEqual(ids, []);
+});
+
+test('avisos que chegam fora de ordem não perdem evento', async () => {
+  const projectId = randomUUID();
+  const linhas = [];
+  const linha = (n) => ({ seq: BigInt(n), projectId, at: new Date(), payload: { agent: 'pm', state: 'lendo', text: String(n) } });
+  const db = { event: { findMany: async ({ where }) => linhas.filter((l) => l.seq > where.seq.gt) } };
+  const s = new EventsService(db);
+  assert.ok(s.live instanceof Subject);
+  const got = [];
+  const sub = s.stream(projectId, 0).subscribe((e) => got.push(e.seq));
+  await new Promise((r) => setTimeout(r, 20));
+  linhas.push(linha(1), linha(2));
+  const aviso = (n) => ({ seq: n, projectId, at: new Date().toISOString(), event: linha(n).payload });
+  s.live.next(aviso(2));
+  s.live.next(aviso(1));
+  await new Promise((r) => setTimeout(r, 20));
+  sub.unsubscribe();
+  assert.deepEqual(got, [1, 2]);
+});
+
+test('id em maiúsculas recebe os eventos ao vivo', async () => {
+  const p = await (await post('/projects', { prompt: 'maiusculas' })).json();
+  const lendo = read(p.id.toUpperCase(), cafeFinal);
+  await new Promise((r) => setTimeout(r, 200));
+  await post(`/projects/${p.id}/replay`);
+  assert.ok(cafeFinal(await lendo));
+});
+
+test('chave de idempotência vazia é recusada', async () => {
+  assert.equal((await post('/projects', { prompt: 'x' }, { 'idempotency-key': '' })).status, 400);
 });
