@@ -1,3 +1,7 @@
+import { createHash } from 'node:crypto';
+import { mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { execFile, spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import { promisify } from 'node:util';
@@ -24,9 +28,16 @@ const Message = z.union([
 ]);
 type Result = Extract<z.infer<typeof Message>, { type: 'result' }>;
 
+// Cada escritório limpa apenas os temporários das próprias execuções.
+const prefix = 'office-refs-' + createHash('sha256').update(config.deliveriesDir).digest('hex') + '-';
+const remove = (dir: string) => rm(dir, { recursive: true, force: true });
+
 export class ClaudeRunner implements AgentRunner {
   async start(): Promise<void> {
-    if (config.engine !== 'claude' || config.agentCommand) return;
+    if (config.engine !== 'claude') return;
+    for (const entry of await readdir(tmpdir(), { withFileTypes: true }))
+      if (entry.isDirectory() && entry.name.startsWith(prefix)) await remove(join(tmpdir(), entry.name));
+    if (config.agentCommand) return;
     const { stdout } = await docker('docker', ['ps', '-aq', '--filter', `label=${LABEL}=${config.deliveriesDir}`]);
     const ids = stdout.split('\n').filter(Boolean);
     if (ids.length) await docker('docker', ['rm', '-f', ...ids]);
@@ -72,12 +83,28 @@ export class ClaudeRunner implements AgentRunner {
       throw new NeedsHelp(
         `O limite de US$ ${config.projectBudgetUsd.toFixed(2)} deste projeto acabou. Para continuar, aumente PROJECT_BUDGET_USD em apps/server/.env, reinicie o app e responda aqui. Ou cancele o projeto`,
       );
+    if (!input.attachments.length) return this.invoke(prompt, input, ctx, spending, dir);
+    const refs = await mkdtemp(join(tmpdir(), prefix));
+    try {
+      for (const [index, file] of input.attachments.entries())
+        await writeFile(join(refs, prompt.references[index]!), file.content, { mode: 0o400 });
+      return await this.invoke(prompt, input, ctx, spending, dir, refs);
+    } finally {
+      await remove(refs);
+    }
+  }
+
+  private async invoke(prompt: Prompt, input: RunInput, ctx: RunContext, spending: { started: boolean }, dir?: string, refs?: string) {
     const name = `escritorio-${input.runId}`;
     if (!config.agentCommand) await ready(name);
     ctx.signal.throwIfAborted();
-    const [file, ...args] = config.agentCommand ?? ['docker', ...container(name, dir, prompt.tools !== 'arquivos')];
+    const [file, ...args] = config.agentCommand ?? ['docker', ...container(name, dir, prompt.tools !== 'arquivos', refs)];
     spending.started = true;
-    const child = spawn(file!, args, { cwd: config.agentCommand ? dir : undefined, stdio: ['pipe', 'pipe', 'pipe'] });
+    const child = spawn(file!, args, {
+      cwd: config.agentCommand ? dir : undefined,
+      env: config.agentCommand && refs ? { ...process.env, REFERENCES_DIR: refs } : process.env,
+      stdio: ['pipe', 'pipe', 'pipe'],
+    });
     const closed = new Promise<number | null>((resolve, reject) => {
       child.once('error', reject);
       child.once('close', resolve);
@@ -129,12 +156,13 @@ export class ClaudeRunner implements AgentRunner {
   }
 }
 
-function container(name: string, dir: string | undefined, readOnly: boolean): string[] {
+function container(name: string, dir: string | undefined, readOnly: boolean, refs?: string): string[] {
   return [
     'run', '--rm', '-i', '--init', '--name', name, '--label', `${LABEL}=${config.deliveriesDir}`,
     '--network', config.agentNetwork, '--user', `${process.getuid?.() ?? 1000}:${process.getgid?.() ?? 1000}`,
     '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges', '--read-only', '--tmpfs', '/tmp:rw,nosuid,nodev,size=256m,mode=1777',
     '--memory', '2g', '--cpus', '2', '--pids-limit', '256',
+    ...(refs ? ['--mount', `type=bind,src=${refs},dst=/referencias,readonly`] : []),
     ...(dir ? ['--mount', `type=bind,src=${dir},dst=/trabalho${readOnly ? ',readonly' : ''}`] : []),
     '--env', 'ANTHROPIC_BASE_URL=http://repassador:8080', '--env', `TEMPO_LIMITE_MS=${config.runTimeoutMs}`,
     config.agentImage,

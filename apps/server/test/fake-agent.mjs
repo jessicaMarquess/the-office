@@ -6,7 +6,11 @@ const input = JSON.parse(await text(process.stdin));
 const modo = JSON.parse(process.env.MODO ?? '{}');
 const say = (m) => process.stdout.write(JSON.stringify(m) + '\n');
 const plano = input.tools !== 'arquivos';
-if (process.env.DIARIO) appendFileSync(process.env.DIARIO, JSON.stringify({ plano, budget: input.maxBudgetUsd, pid: process.pid, tools: input.tools, arquivos: input.tools === 'nenhuma' ? [] : readdirSync('.') }) + '\n');
+const refs = process.env.REFERENCES_DIR;
+const anexos = refs ? readdirSync(refs).sort().map((name) => ({
+  name, base64: readFileSync(`${refs}/${name}`, 'base64'),
+})) : [];
+if (process.env.DIARIO) appendFileSync(process.env.DIARIO, JSON.stringify({ plano, refs, anexos, references: input.references, budget: input.maxBudgetUsd, pid: process.pid, tools: input.tools, arquivos: ['nenhuma', 'referencias'].includes(input.tools) ? [] : readdirSync('.') }) + '\n');
 
 if (plano) {
   await new Promise((r) => setTimeout(r, modo.demoraPlano ?? 0));

@@ -40,7 +40,17 @@ export const OfficeEvent = z.object({
   event: z.union([Notice, NewEvent]),
 });
 
+export const MAX_IMAGE = 5 * 1024 * 1024;
+export const MAX_TEXT = 100 * 1024;
+export const MAX_ATTACHMENTS = 5;
+export const Attachment = z.object({
+  name: z.string().min(1).max(300),
+  base64: z.string().min(4).max(4 * Math.ceil(MAX_IMAGE / 3)).pipe(z.base64()),
+});
+export type Attachment = z.infer<typeof Attachment>;
+
 export const CreateProject = z.object({
+  attachments: z.array(Attachment).max(MAX_ATTACHMENTS).optional(),
   prompt: z.string().trim().min(1).max(2000),
   /** Nome de um projeto existente, exatamente como veio em `GET /repos`. */
   repo: z.string().min(1).max(300).optional(),

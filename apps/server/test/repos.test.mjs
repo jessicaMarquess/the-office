@@ -221,3 +221,17 @@ test('revisão: conta cada arquivo novo sem commit e recusa projeto sem arquivos
   assert.equal((await s.post('/projects', { prompt: 'x', repo: 'oco' })).status, 400);
   assert.equal((await pede()).skipped, 4);
 });
+
+test('referências ficam fora da cópia de um projeto existente', async () => {
+  await liga();
+  const attachments = [{ name: 'guia.md', base64: Buffer.from('# Loja').toString('base64') }];
+  const { id } = await (await s.post('/projects', { prompt: 'muda', repo: 'loja da jec', attachments })).json();
+  await aprova(id, 'plano');
+  await s.until(id, gate('merge'));
+  assert.deepEqual(chamadas().map((c) => c.tools), ['leitura', 'arquivos']);
+  for (const c of chamadas()) {
+    assert.equal(c.anexos[0].base64, attachments[0].base64);
+    assert.ok(!c.arquivos.includes('1.txt'));
+    assert.ok(!existsSync(c.refs));
+  }
+});

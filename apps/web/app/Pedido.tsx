@@ -52,8 +52,8 @@ export default function Pedido({
         <NovoPedido
           aviso={aviso}
           ocupado={ocupado}
-          enviar={(prompt, repo) =>
-            fazer(() => acoes.current.enviar(prompt, repo))
+          enviar={(prompt, repo, attachments) =>
+            fazer(() => acoes.current.enviar(prompt, repo, attachments))
           }
         />
       </>

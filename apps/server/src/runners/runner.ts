@@ -4,6 +4,7 @@ import type { Engine, AgentId, NewEvent, RunKind } from '@office/contracts';
 export type Repo = { name: string; base: string; branch: string };
 
 export type RunInput = {
+  attachments: { position: number; extension: string; content: Uint8Array }[];
   runId: string;
   projectId: string;
   kind: RunKind;

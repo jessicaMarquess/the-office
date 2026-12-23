@@ -1,3 +1,5 @@
+import type { IncomingMessage } from 'node:http';
+import type { NestExpressApplication } from '@nestjs/platform-express';
 import 'reflect-metadata';
 import { Module } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
@@ -23,10 +25,18 @@ const runners: Runners = { fake: allFake, claude: { ...allFake, plano: claude, c
 })
 class AppModule {}
 
-const app = await NestFactory.create(AppModule, {
+const app = await NestFactory.create<NestExpressApplication>(AppModule, {
+  bodyParser: false,
   logger: ['error', 'warn', 'log'],
   forceCloseConnections: true, // o SSE fica aberto e seguraria o desligamento
 });
 app.enableCors({ origin: config.webOrigins });
+// Cinco imagens de 5 MiB em base64, mais o envelope JSON.
+app.useBodyParser('json', {
+  limit: '34mb',
+  type: (req: IncomingMessage) => req.method === 'POST' && /^\/projects\/?(?:\?|$)/.test(req.url ?? '') &&
+    /^application\/json(?:;|$)/i.test(req.headers['content-type'] ?? ''),
+});
+app.useBodyParser('json');
 app.enableShutdownHooks();
 await app.listen(config.port, '127.0.0.1');

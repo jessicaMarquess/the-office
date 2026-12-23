@@ -251,7 +251,7 @@ A API não tem login: ela foi feita para uso local, por uma pessoa.
 
 O que um agente escreve é tratado como não confiável.
 
-- **Container por execução:** sem privilégios, sistema de arquivos só leitura e limites de memória, CPU, processos e tempo. Só enxerga a pasta de trabalho do projeto.
+- **Container por execução:** sem privilégios, sistema de arquivos só leitura e limites de memória, CPU, processos e tempo. A Neuza e a Creusa também podem ler os anexos em `/referencias`, fora do projeto e só durante a execução.
 - **Sem internet:** a rede do agente só alcança o repassador, que só encaminha duas rotas da API da Anthropic.
 - **Chave isolada:** ela fica no repassador. O agente nunca a recebe.
 - **Sem terminal:** a Creusa só pode ler, buscar, criar e editar arquivos, e só escreve nos caminhos combinados na tarefa. O servidor confere de novo antes do commit.

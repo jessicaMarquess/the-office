@@ -800,3 +800,34 @@ small.ditado {
     overflow-y: auto;
   }
 }
+
+#pedido .anexos {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: start;
+  gap: 8px;
+  overflow-wrap: anywhere;
+}
+#pedido .anexos div {
+  display: grid;
+  grid-template-columns: 40px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+}
+#pedido .anexos img {
+  width: 40px;
+  height: 40px;
+  object-fit: contain;
+}
+#pedido .anexos span,
+#pedido .anexos span small {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#pedido .anexos [role] {
+  font-weight: bold;
+  color: #842047;
+}
