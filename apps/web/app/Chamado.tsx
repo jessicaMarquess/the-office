@@ -6,9 +6,9 @@ import type {
   Decision,
   Project,
 } from '../../../packages/contracts/src';
-import { equipe, ids, sprites } from '../src/office/characters';
-import { R } from '../src/office/palette';
-import { dolar, Pasta } from './partes';
+import { equipe, ids } from '../src/office/characters';
+import Ditado, { juntar } from './Ditado';
+import { dolar, Pasta, Retrato } from './partes';
 
 type Aprovacao = NonNullable<Project['approval']>;
 
@@ -42,6 +42,7 @@ export default function Chamado({
   const [aberto, setAberto] = useState(true);
   const [texto, setTexto] = useState('');
   const [dev, setDev] = useState<'dev1' | 'dev2'>('dev1');
+  const [ouvindo, setOuvindo] = useState(false);
   const [falhou, setFalhou] = useState(false);
   const quem = quemChama(a);
   useEffect(() => {
@@ -70,6 +71,7 @@ export default function Chamado({
       </section>
       <dialog
         id="chamado"
+        className="modal"
         ref={janela}
         aria-labelledby="chamado-titulo"
         onClose={() => setAberto(false)}
@@ -169,9 +171,22 @@ export default function Chamado({
               }
               onChange={(e) => setTexto(e.target.value)}
             />
+            <Ditado
+              aberto={aberto}
+              ouvindo={ouvindo}
+              mudou={setOuvindo}
+              aoFalar={(fala) => setTexto((t) => juntar(t, fala))}
+            />
+            {texto.length > 1000 && (
+              <small role="alert">
+                Passou {texto.length - 1000} caracteres do limite. Corte um pouco.
+              </small>
+            )}
             <button
               className={ajuda ? 'sim' : ''}
-              disabled={ocupado || !texto.trim()}
+              disabled={
+                ocupado || ouvindo || !texto.trim() || texto.length > 1000
+              }
             >
               {ajuda ? 'Tentar de novo' : 'Pedir ajuste'}
             </button>
@@ -180,7 +195,7 @@ export default function Chamado({
                 type="button"
                 className="sim"
                 // Com um ajuste escrito, aprovar jogaria o texto fora.
-                disabled={ocupado || !!texto.trim()}
+                disabled={ocupado || ouvindo || !!texto.trim()}
                 onClick={() => enviar({ decision: 'aprovado' })}
               >
                 {a.gate === 'plano'
@@ -228,21 +243,5 @@ function Mudancas({ mudancas: m }: { mudancas: Changes }) {
         <small>Mostrando os {m.files.length} primeiros.</small>
       )}
     </article>
-  );
-}
-
-/** O personagem com a mão levantada, no mesmo desenho da cena. */
-function Retrato({ quem }: { quem: AgentId }) {
-  const tela = useRef<HTMLCanvasElement>(null);
-  useEffect(() => {
-    const c = tela.current?.getContext('2d');
-    if (!c) return;
-    const { boneco, carimba } = sprites();
-    R(c, 0, 0, 40, 48, '#8ed8f2');
-    boneco(equipe[quem], 'mao', 0);
-    carimba(c, 20, 45);
-  }, [quem]);
-  return (
-    <canvas className="retrato" ref={tela} width={40} height={48} aria-hidden />
   );
 }

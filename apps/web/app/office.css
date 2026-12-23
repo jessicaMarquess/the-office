@@ -179,24 +179,6 @@ button:disabled {
   opacity: 0.55;
   cursor: default;
 }
-#ordem select {
-  grid-column: 1/-1;
-  width: 100%;
-  font: inherit;
-  font-size: 16px;
-  min-height: 44px;
-  border: 0;
-  border-radius: 4px;
-  padding: 0 12px;
-  background: #fff;
-  color: #2b1a35;
-}
-.cuidado {
-  grid-column: 1/-1;
-  font-size: 13px;
-  line-height: 1.35;
-  color: var(--soft);
-}
 #andamento p {
   margin: 0;
   font-size: 15px;
@@ -386,9 +368,6 @@ h2 {
     padding: 16px;
     gap: 14px;
   }
-  #ordem {
-    grid-template-columns: minmax(0, 1fr);
-  }
   #etapas {
     font-size: 13px;
   }
@@ -414,9 +393,6 @@ h2 {
   main {
     padding: 12px;
     gap: 10px;
-  }
-  #ordem label {
-    font-size: 16px;
   }
   #time {
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -467,7 +443,7 @@ h2 {
   display: block;
   color: var(--soft);
 }
-#chamado {
+.modal {
   width: min(780px, calc(100vw - 24px));
   max-width: none;
   max-height: min(860px, calc(100dvh - 24px));
@@ -480,16 +456,16 @@ h2 {
   box-shadow: 0 12px 0 rgb(43 26 53 / 45%);
   overflow: hidden;
 }
-#chamado[open] {
+.modal[open] {
   display: grid;
   grid-template-rows: auto minmax(0, 1fr) auto;
   animation: chega 0.5s cubic-bezier(0.2, 1.3, 0.4, 1) both;
 }
-#chamado::backdrop {
+.modal::backdrop {
   background: rgb(43 26 53 / 72%);
   animation: escurece 0.35s ease-out both;
 }
-#chamado header {
+.modal header {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
   gap: 18px;
@@ -498,12 +474,12 @@ h2 {
   background: var(--menta);
   border-bottom: 4px solid #2b1a35;
 }
-#chamado header .retrato {
+.modal header .retrato {
   width: 80px;
   height: 96px;
   animation: acena 0.5s 0.35s steps(2) 3;
 }
-#chamado .diz {
+.modal .diz {
   display: inline-block;
   background: #fff;
   padding: 3px 10px;
@@ -512,63 +488,63 @@ h2 {
   box-shadow: 0 0 0 2px #2b1a35;
   font: 500 16px/1.2 'Pixelify Sans', monospace;
 }
-#chamado h2 {
+.modal h2 {
   font-size: 28px;
   margin: 0 0 4px;
   outline: none;
 }
-#chamado h3 {
+.modal h3 {
   margin: 0;
   font-size: 18px;
   line-height: 1.35;
 }
-#chamado h4 {
+.modal h4 {
   margin: 14px 0 6px;
   font-size: 14px;
   color: #6b4a66;
 }
-#chamado small {
+.modal small {
   font-size: 14px;
   color: #5a3a55;
 }
-#chamado header small {
+.modal header small {
   color: #12342a;
 }
-#chamado button {
+.modal button {
   background: #fff;
   color: #2b1a35;
   box-shadow: inset 0 0 0 2px #2b1a35;
 }
-#chamado button.sim {
+.modal button.sim {
   background: #12342a;
   color: #fff;
 }
-#chamado :focus-visible {
+.modal :focus-visible {
   outline-color: #b3315c;
 }
-#chamado .corpo {
+.modal .corpo {
   overflow-y: auto;
   padding: 18px 20px;
   display: grid;
   gap: 14px;
   align-content: start;
 }
-#chamado .corpo:focus-visible {
+.modal .corpo:focus-visible {
   outline-offset: -3px;
 }
-#chamado .resumo {
+.modal .resumo {
   margin: 0;
   font-size: 17px;
   overflow-wrap: anywhere;
 }
-#chamado article {
+.modal article {
   background: #fff;
   border: 2px solid #ead5e4;
   border-radius: 4px;
   padding: 14px 16px;
   overflow-wrap: anywhere;
 }
-#chamado ul {
+.modal ul {
   margin: 0;
   padding: 0;
   list-style: none;
@@ -590,19 +566,19 @@ h2 {
   background: var(--menta);
   box-shadow: inset 0 0 0 2px #12342a;
 }
-#chamado .arquivos {
+.modal .arquivos {
   margin: 0;
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
 }
-#chamado .arquivos code {
+.modal .arquivos code {
   background: #f6e9f2;
   padding: 2px 8px;
   border-radius: 3px;
   font-size: 14px;
 }
-#chamado .mudancas {
+.modal .mudancas {
   margin-top: 10px;
 }
 .mudancas li {
@@ -623,31 +599,31 @@ h2 {
 .mudancas del {
   color: #a5263f;
 }
-#chamado .pasta {
+.modal .pasta {
   margin: 10px 0 8px;
 }
-#chamado footer {
+.modal footer {
   padding: 14px 20px 16px;
   border-top: 2px solid #ead5e4;
 }
-#chamado footer p {
+.modal footer p {
   margin: 0 0 10px;
   color: #a5263f;
   font-weight: 600;
 }
-#chamado form {
+.modal form {
   grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr);
 }
 /* Na ajuda só existe um botão: ele ocupa a linha toda. */
-#chamado form button:only-of-type {
+.modal form > button:only-of-type {
   grid-column: 1/-1;
 }
-#chamado form label {
+.modal form label {
   font-size: 15px;
   font-weight: 600;
 }
-#chamado textarea,
-#chamado select {
+.modal textarea,
+.modal select {
   grid-column: 1/-1;
   font: inherit;
   font-size: 16px;
@@ -658,6 +634,116 @@ h2 {
   background: #fff;
   color: #2b1a35;
   resize: none;
+}
+/* Pedido novo: o formulário inteiro é o corpo do modal. */
+#pedido[open] {
+  grid-template-rows: auto minmax(0, 1fr);
+}
+#pedido form {
+  display: grid;
+  grid-template: minmax(0, 1fr) auto / minmax(0, 1fr);
+  gap: 0;
+  min-height: 0;
+}
+#pedido fieldset {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+#pedido legend {
+  padding: 0 0 8px;
+  font-weight: 600;
+}
+#pedido fieldset label {
+  position: relative;
+  grid-column: auto;
+  cursor: pointer;
+}
+#pedido fieldset input {
+  position: absolute;
+  inset: 0;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: inherit;
+}
+#pedido fieldset span {
+  display: block;
+  height: 100%;
+  padding: 12px 14px;
+  background: #fff;
+  border: 2px solid #8d6a87;
+  border-radius: 4px;
+}
+#pedido fieldset b {
+  display: block;
+  font-size: 17px;
+}
+#pedido fieldset small {
+  font-weight: 400;
+}
+#pedido input:checked + span {
+  background: #d9fbee;
+  border-color: #12342a;
+  box-shadow: inset 0 0 0 2px #12342a;
+}
+#pedido input:focus-visible + span {
+  outline: 3px solid #b3315c;
+  outline-offset: 2px;
+}
+#pedido input:disabled + span {
+  opacity: 0.6;
+}
+#pedido .qual {
+  display: grid;
+  gap: 8px;
+}
+#pedido #projeto {
+  resize: vertical;
+  line-height: 1.5;
+}
+#pedido footer {
+  display: grid;
+  gap: 8px;
+}
+#pedido footer p {
+  grid-column: 1/-1;
+  margin: 0;
+}
+.ditado {
+  grid-column: 1/-1;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 12px;
+  align-items: center;
+}
+small.ditado {
+  display: block;
+}
+.ditado i {
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  margin-right: 8px;
+  border-radius: 50%;
+  background: #c02a4c;
+}
+.modal .ditado .gravando {
+  background: #c02a4c;
+  color: #fff;
+}
+.ditado .gravando i {
+  background: #fff;
+  border-radius: 0;
+  animation: pisca 1s steps(2) infinite;
+}
+@keyframes pisca {
+  50% {
+    opacity: 0.2;
+  }
 }
 @keyframes chega {
   from {
@@ -681,28 +767,28 @@ h2 {
   }
 }
 @media (max-width: 560px) {
-  #chamado header {
+  .modal header {
     grid-template-columns: auto minmax(0, 1fr);
     gap: 12px;
     padding: 12px;
   }
-  #chamado header .retrato {
+  .modal header .retrato {
     width: 50px;
     height: 60px;
   }
-  #chamado header button {
+  .modal header button {
     grid-column: 1/-1;
   }
-  #chamado h2 {
+  .modal h2 {
     font-size: 22px;
   }
-  #chamado .corpo,
-  #chamado footer {
+  .modal .corpo,
+  .modal footer {
     padding: 12px;
   }
 }
 @media (max-height: 560px) {
-  #chamado[open] {
+  .modal[open] {
     display: block;
     overflow-y: auto;
   }

@@ -1,11 +1,9 @@
 'use client';
-import { useEffect, useState, type RefObject } from 'react';
+import { useState } from 'react';
 import type { Project } from '../../../packages/contracts/src';
-import {
-  buscarRepos,
-  type useOfficeEvents,
-} from '../src/office/useOfficeEvents';
+import type { useOfficeEvents } from '../src/office/useOfficeEvents';
 import Chamado from './Chamado';
+import NovoPedido from './NovoPedido';
 import { dolar, Pasta } from './partes';
 
 type Acoes = ReturnType<typeof useOfficeEvents>['acoes'];
@@ -51,7 +49,13 @@ export default function Pedido({
             <Gasto projeto={projeto} />
           </section>
         )}
-        <Novo acoes={acoes} fazer={fazer} ocupado={ocupado} />
+        <NovoPedido
+          aviso={aviso}
+          ocupado={ocupado}
+          enviar={(prompt, repo) =>
+            fazer(() => acoes.current.enviar(prompt, repo))
+          }
+        />
       </>
     );
   return (
@@ -98,84 +102,6 @@ export default function Pedido({
         </div>
       </section>
     </>
-  );
-}
-
-type Comum = {
-  acoes: RefObject<Acoes['current']>;
-  fazer: (acao: () => Promise<boolean>) => Promise<boolean>;
-  ocupado: boolean;
-};
-
-function Novo({ acoes, fazer, ocupado }: Comum) {
-  const [repos, setRepos] = useState<string[]>([]);
-  const [repo, setRepo] = useState('');
-  useEffect(() => {
-    let vivo = true;
-    const ler = () =>
-      void buscarRepos().then((lista) => {
-        if (vivo && lista) setRepos(lista);
-      });
-    ler();
-    window.addEventListener('focus', ler);
-    return () => {
-      vivo = false;
-      window.removeEventListener('focus', ler);
-    };
-  }, []);
-  // A escolha nunca muda sozinha: se o projeto sumiu, o servidor recusa o pedido.
-  const opcoes = repo && !repos.includes(repo) ? [repo, ...repos] : repos;
-  return (
-    <form
-      id="ordem"
-      onSubmit={async (e) => {
-        e.preventDefault();
-        const form = e.currentTarget;
-        const prompt = String(new FormData(form).get('prompt') ?? '').trim();
-        if (prompt && (await fazer(() => acoes.current.enviar(prompt, repo || undefined))))
-          form.reset();
-      }}
-    >
-      <label className="px" htmlFor="projeto">
-        {repo
-          ? `O que a equipe vai mudar em ${repo}?`
-          : 'O que a equipe vai construir?'}
-      </label>
-      {opcoes.length > 0 && (
-        <select
-          id="onde"
-          aria-label="Em qual projeto"
-          value={repo}
-          onChange={(e) => setRepo(e.target.value)}
-        >
-          <option value="">Projeto novo</option>
-          {opcoes.map((r) => (
-            <option key={r}>{r}</option>
-          ))}
-        </select>
-      )}
-      <input
-        id="projeto"
-        name="prompt"
-        maxLength={2000}
-        autoComplete="off"
-        placeholder={
-          repo
-            ? 'Ex.: adicionar um filtro por data na lista'
-            : 'Ex.: landing page de uma cafeteria'
-        }
-        required
-      />
-      <button className="go" disabled={ocupado}>
-        Mandar fazer
-      </button>
-      {repo && (
-        <small className="cuidado">
-          O código lido vai para a API da Anthropic e gasta crédito. Ninguém
-          roda nem testa o projeto: confira antes de juntar.
-        </small>
-      )}
-    </form>
   );
 }
 
