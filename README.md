@@ -1,6 +1,27 @@
 # Jesga's Office
 
-Precisa de Node 22+, pnpm e Docker, tudo dentro do WSL.
+Um escritório em pixel art onde agentes de IA trabalham de verdade. Você faz um pedido, a equipe planeja, escreve o código e só te chama nas decisões que importam. O resultado é uma pasta com Git na sua máquina.
+
+> **O código coordena, a IA executa, a cena só mostra.**
+
+## A equipe
+
+| Personagem | Papel | Com `ENGINE=claude` |
+|---|---|---|
+| Neuza | PM: transforma o pedido em plano, tarefas e critérios de aceite | Claude |
+| Adalberto | Design | ainda não participa |
+| Creusa | Dev front-end | Claude |
+| Genivaldo | Dev back-end | ainda não participa (será o Codex) |
+| Waldisney | Testes | simulado |
+| Zuleide | Revisão e entrega | revisão simulada, entrega real com Git |
+
+Gertrude e Robisvaldo, os cachorros, cuidam da moral da equipe.
+
+Por padrão (`ENGINE=fake`) todo o trabalho é simulado e nada é cobrado. Só as etapas, aprovações e eventos são reais.
+
+## Como rodar
+
+Precisa de Node 22+, pnpm e Docker. No Windows, tudo dentro do WSL.
 
 ```bash
 pnpm setup:tudo   # instala, compila, sobe o banco e cria as tabelas
@@ -8,30 +29,257 @@ pnpm dev          # abra http://127.0.0.1:3000
 pnpm check        # compila e testa (banco ligado)
 ```
 
-Por padrão (`ENGINE=fake`) o trabalho dos agentes é fingido e nada é cobrado.
-Os testes criam e apagam um banco próprio, sem tocar no seu.
+Os testes criam e apagam um banco próprio e sempre usam o modo simulado.
 
-## IA de verdade
+### Com IA de verdade
 
-A Neuza planeja e a Creusa escreve o código com o Claude. Testes e revisão ainda são simulados, e a tela avisa.
-
-1. Copie `apps/agent-claude/.env.example` para `apps/agent-claude/.env` e coloque a chave de API ali. Ela é cobrada por uso.
+1. Copie `apps/agent-claude/.env.example` para `apps/agent-claude/.env` e coloque ali a chave da API da Anthropic. Ela é cobrada por uso.
 2. Rode `pnpm agentes:ligar`. Repita sempre que trocar a chave ou o código em `apps/agent-claude`.
-3. Em `apps/server/.env`, coloque `ENGINE=claude` e reinicie o app.
+3. Copie `apps/server/.env.example` para `apps/server/.env`, coloque `ENGINE=claude` e reinicie o app.
 
-Cada projeto vira uma pasta com Git em `../jesgas-entregas`. A pasta `.trabalho` é só para olhar: é refeita a cada ajuste.
+Cada projeto vira uma pasta em `../jesgas-entregas`. A subpasta `.trabalho` é só para olhar: ela é refeita a cada ajuste.
 
-**Gasto:** `PROJECT_BUDGET_USD` limita o projeto e `RUN_BUDGET_USD`, cada etapa. O valor é uma estimativa e pode passar um pouco, então coloque também um limite de gasto no Console da Anthropic. Se o app for desligado no meio de uma etapa, o teto dela inteiro conta como gasto.
+## Arquitetura
 
-**Isolamento:** cada etapa roda em um container sem internet, que só enxerga a pasta do projeto. A chave fica em outro container, o repassador.
+```mermaid
+flowchart TB
+  voce([Você]) --> web["<b>Web: Next.js</b><br/>painel e cena em pixel art"]
 
-## Claude e Codex no mesmo projeto
+  subgraph servidor["Servidor: NestJS"]
+    api["API REST e stream SSE"]
+    orq["Orquestrador<br/>máquina de estados"]
+    exe["Executor e runners<br/>simulado, Claude, entrega"]
+    ws["Workspace<br/>único que usa Git"]
+    api --> orq
+    orq <-- fila --> exe
+    exe --> ws
+  end
 
-```bash
-pnpm agente revisar codex  T01
-pnpm agente fazer   codex  T02
-pnpm agente revisar claude T02
-git merge --no-ff tarefa/T02   # só depois de você olhar o diff
+  subgraph docker["Docker"]
+    agente["Container do agente<br/>Claude Agent SDK, sem internet"]
+    rele["Repassador<br/>guarda a chave"]
+    agente --> rele
+  end
+
+  web -- comandos --> api
+  api -- "eventos ao vivo" --> web
+  orq --> db[("PostgreSQL<br/>estado, fila e eventos")]
+  ws --> entregas[("jesgas-entregas<br/>um repositório por projeto")]
+  exe --> agente
+  rele --> claude["API da Anthropic"]
 ```
 
-Cada tarefa roda em `../jesgas-office-T00`, em uma branch própria. A divisão está em `docs/plano.md`.
+| Pasta | O que faz |
+|---|---|
+| `packages/contracts` | Tipos e validação com Zod. Todo dado que cruza processos passa por aqui |
+| `apps/server/src/orchestrator` | Decide o que acontece depois de cada etapa e tira execuções da fila |
+| `apps/server/src/runners` | Um motor por tipo de trabalho, todos com a mesma interface |
+| `apps/server/src/workspace.ts` | Único lugar que usa Git nos projetos entregues |
+| `apps/agent-claude` | O que roda no container do agente, e o repassador |
+| `apps/web/src/office` | A cena: prédio, personagens, movimento e leitura dos eventos |
+| `docs` | Plano e uma ficha por tarefa |
+
+## Do pedido à entrega
+
+```mermaid
+flowchart TD
+  pedido([Você faz o pedido]) --> plano["Neuza escreve o plano"]
+  plano --> ok1{"Você aprova<br/>o plano?"}
+  ok1 -- ajustar --> plano
+  ok1 -- sim --> design["Adalberto faz o design<br/>se estiver no plano"]
+  design --> codigo["Creusa e Genivaldo codam"]
+  codigo --> testes{"Waldisney:<br/>testes passaram?"}
+  testes -- sim --> revisao{"Zuleide:<br/>revisão aprovada?"}
+  testes -- não --> volta["Volta com o motivo"]
+  revisao -- não --> volta
+  volta -- "até 3 voltas" --> codigo
+  volta -- "passou do limite" --> ajuda["A equipe para<br/>e chama você"]
+  ajuda -- "você orienta" --> codigo
+  revisao -- sim --> ok2{"Você aprova<br/>o merge?"}
+  ok2 -- ajustar --> codigo
+  ok2 -- sim --> entrega([Merge na main e festa])
+```
+
+Existem três momentos em que a equipe espera você: **plano**, **merge** e **ajuda**. O teste vem antes da revisão para não gastar IA com código quebrado. Hoje, com IA de verdade, o plano só tem tarefas da Creusa.
+
+### O caminho de um evento
+
+```mermaid
+sequenceDiagram
+  actor V as Você
+  participant W as Web
+  participant S as Servidor
+  participant B as PostgreSQL
+  participant A as Container do agente
+
+  V->>W: manda o pedido
+  W->>S: POST /projects
+  S->>B: projeto, tarefa e execução na fila
+  W->>S: GET /projects/:id/events (SSE)
+  S->>A: executa a Neuza
+  A-->>S: plano em JSON
+  S->>S: valida com Zod
+  S->>B: aprovação pendente e evento
+  S-->>W: Neuza levanta a mão
+  V->>W: aprova
+  W->>S: POST /approvals/:id/decision
+  S->>A: executa a Creusa na pasta de trabalho
+  A-->>S: Write index.html
+  S->>B: grava o evento
+  S-->>W: Creusa digita index.html
+```
+
+- O estado e o evento são gravados na mesma transação: se o servidor cair, ou tudo valeu ou nada valeu.
+- O `seq` do banco define a ordem. O aviso em memória só diz "tem novidade".
+- Se a tela cair, ela reconecta com `Last-Event-ID` e recebe o que perdeu.
+
+## Fila e recuperação
+
+A tabela `Run` também é a fila, então não há Redis nem outro serviço para manter.
+
+```mermaid
+stateDiagram-v2
+  [*] --> fila
+  fila --> executando: começa
+  executando --> concluida: saída validada
+  executando --> fila: 1ª falha ou sem sinal
+  executando --> falhou: 2ª falha ou ajuda
+  fila --> cancelada: cancelar
+  executando --> cancelada: cancelar
+  concluida --> [*]
+  falhou --> [*]
+  cancelada --> [*]
+```
+
+- Quem executa renova um sinal de vida. Sem sinal por 15 segundos, a execução volta para a fila com o mesmo id.
+- Uma execução que falha de vez abre um pedido de ajuda para você.
+- Cada commit da Creusa leva o id da execução. Se o servidor cair logo depois do commit, o trabalho é aproveitado em vez de refeito.
+- Ao ligar, o servidor remove containers que sobraram de uma queda.
+
+## Dados
+
+```mermaid
+erDiagram
+  Project ||--o{ Task : tem
+  Project ||--o{ Run : tem
+  Project ||--o{ Approval : pede
+  Project ||--o{ Event : registra
+  Task ||--o{ Run : gera
+
+  Project {
+    uuid id PK
+    string prompt
+    string stage
+    string status
+    string engine
+    string folder
+  }
+  Task {
+    uuid id PK
+    string agent
+    json acceptance
+    json paths
+    int round
+    int tries
+  }
+  Run {
+    uuid id PK
+    string kind
+    string status
+    int attempt
+    int costMicros
+    int reservedMicros
+    datetime heartbeatAt
+  }
+  Approval {
+    uuid id PK
+    string gate
+    string decision
+    string feedback
+  }
+  Event {
+    bigint seq PK
+    json payload
+    datetime at
+  }
+```
+
+O diagrama mostra os campos principais. O modelo completo está em `apps/server/prisma/schema.prisma`.
+
+## API
+
+| Rota | Uso |
+|---|---|
+| `POST /projects` | Cria o projeto. Aceita `Idempotency-Key`. Só um projeto ativo por vez |
+| `GET /projects/:id` | Estado atual, aprovação pendente, pasta e gasto |
+| `GET /projects/:id/events` | Eventos ao vivo por SSE |
+| `POST /projects/:id/pause` e `/resume` | Para de iniciar novas etapas, ou volta |
+| `POST /projects/:id/cancel` | Cancela e interrompe o que estiver rodando |
+| `POST /approvals/:id/decision` | Aprova ou pede ajuste. Clique repetido não decide duas vezes |
+
+A API não tem login: ela foi feita para uso local, por uma pessoa.
+
+## Segurança
+
+O que um agente escreve é tratado como não confiável.
+
+- **Container por execução:** sem privilégios, sistema de arquivos só leitura e limites de memória, CPU, processos e tempo. Só enxerga a pasta de trabalho do projeto.
+- **Sem internet:** a rede do agente só alcança o repassador, que só encaminha duas rotas da API da Anthropic.
+- **Chave isolada:** ela fica no repassador. O agente nunca a recebe.
+- **Sem terminal:** a Creusa só pode ler, buscar, criar e editar arquivos, e só escreve nos caminhos combinados na tarefa. O servidor confere de novo antes do commit.
+- **Git só no servidor:** a pasta do agente não tem `.git`. Links simbólicos ou um `.git` plantado são recusados, e os hooks ficam desligados.
+- **Sem surpresa nas suas pastas:** o app nunca reaproveita uma pasta que já existe, e a entrega para se houver mudanças suas nela.
+
+## Gasto
+
+Antes de cada etapa com IA, o servidor reserva o valor máximo dela. Quando ela termina, a reserva vira o custo informado pelo SDK. Sem saldo, a equipe para e chama você.
+
+- `PROJECT_BUDGET_USD` limita o projeto e `RUN_BUDGET_USD`, cada etapa.
+- O valor é uma **estimativa** e pode passar um pouco. Coloque também um limite no Console da Anthropic.
+- Se o app cair no meio de uma etapa, a reserva inteira conta como gasto.
+
+## Configuração
+
+Em `apps/server/.env`, tudo opcional:
+
+| Variável | Padrão | Uso |
+|---|---|---|
+| `ENGINE` | `fake` | `fake` ou `claude`. Vale para projetos novos |
+| `CLAUDE_MODEL` | `claude-sonnet-5-6` | Modelo da Neuza e da Creusa |
+| `PROJECT_BUDGET_USD` | `2` | Limite por projeto |
+| `RUN_BUDGET_USD` | `0.75` | Limite por etapa |
+| `RUN_TIMEOUT_MS` | `600000` | Tempo máximo de uma etapa |
+| `MAX_TRIES` | `3` | Voltas de correção antes de pedir ajuda |
+| `ENTREGAS_DIR` | `../jesgas-entregas` | Onde ficam os projetos. Use um caminho completo, fora deste repositório |
+
+## Decisões
+
+| Decisão | Escolha | Por quê |
+|---|---|---|
+| Quem coordena | Máquina de estados em TypeScript | Previsível, testável e retomável, ao contrário de um agente chefe |
+| Tempo real | SSE para eventos, REST para comandos | Quase tudo vai do servidor para a tela, e o SSE retoma de onde parou |
+| Fila | Tabela no próprio PostgreSQL | Muda na mesma transação que o estado |
+| Onde roda | Local, com Docker | O código fica na sua máquina, e o agente, isolado |
+| Quem revisa | Nunca quem escreveu | Outro modelo enxerga o que o autor deixou passar |
+
+## Como este projeto é construído
+
+Claude e Codex dividem as tarefas, e quem escreve não revisa. Cada tarefa tem uma ficha e roda em uma pasta e uma branch próprias:
+
+```bash
+pnpm agente fazer   codex  T04
+pnpm agente revisar claude T04
+git merge --no-ff tarefa/T04   # só depois de olhar o diff
+```
+
+As regras para os agentes estão em `AGENTS.md`, e a divisão, em `docs/plano.md`.
+
+## Situação
+
+- [x] Contrato, servidor, stream e cena ao vivo
+- [x] Orquestrador e aprovações
+- [x] Neuza e Creusa com Claude, em container isolado
+- [ ] Primeiro projeto completo com a API real
+- [ ] Testes de verdade com o Waldisney
+- [ ] Genivaldo com Codex
+- [ ] Revisão e design de verdade, com Zuleide e Adalberto
