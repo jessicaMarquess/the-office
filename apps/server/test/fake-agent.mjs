@@ -19,6 +19,7 @@ else {
   const antes = existsSync('index.html') ? readFileSync('index.html', 'utf8') : '';
   writeFileSync('index.html', antes + '<h1>Olá</h1>\n');
   writeFileSync('css/site.css', 'h1{color:red}');
+  if (modo.ignora) { writeFileSync('css/.gitignore', 'extra.css'); writeFileSync('css/extra.css', 'x'); }
   if (modo.fora) writeFileSync('fora.txt', 'x');
   if (modo.git) { mkdirSync('css/.git', { recursive: true }); writeFileSync('css/.git/config', '[core]\nfsmonitor = touch /tmp/nao'); }
   say({ type: 'tool', tool: 'Write', file: 'index.html' });

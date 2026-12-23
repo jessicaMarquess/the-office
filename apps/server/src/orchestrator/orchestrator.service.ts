@@ -15,7 +15,7 @@ type Step = { tx: Tx; project: ProjectRow; say(event: NewEvent | Notice): Promis
 
 const ACTIVE = ['rodando', 'aguardando'];
 const MAX_FAILURES = 2;
-/** Com menos que isto não vale começar. */
+/** Com menos que isto a etapa só gastaria o resto sem terminar. */
 const MIN_RUN_MICROS = 50_000;
 const micros = (usd: number) => Math.round(usd * 1e6);
 const CREATE_LOCK = 730_123;
@@ -195,13 +195,9 @@ export class OrchestratorService {
         if (paid(project.engine, kind)) {
           // Reserva que sobrou de uma queda: não dá para saber quanto foi, então conta inteira.
           await tx.run.update({ where: { id }, data: { costMicros: { increment: run.reservedMicros }, reservedMicros: 0 } });
-          const left = micros(config.projectBudgetUsd) - (await spent(tx, projectId));
-          reserve = Math.min(left, micros(config.runBudgetUsd));
-          if (reserve < MIN_RUN_MICROS) {
-            await tx.run.update({ where: { id }, data: { status: 'falhou', error: 'Sem saldo', finishedAt: new Date() } });
-            await this.askHelp({ tx, project, say }, run.task, kind, NO_BUDGET());
-            return null;
-          }
+          // Zero deixa a execução começar: ela pode já ter um commit gravado. Sem ele, o motor pede ajuda.
+          const left = Math.min(micros(config.projectBudgetUsd) - (await spent(tx, projectId)), micros(config.runBudgetUsd));
+          reserve = left < MIN_RUN_MICROS ? 0 : left;
         }
         const claimed = await tx.run.update({
           where: { id },
@@ -392,8 +388,6 @@ async function spent(tx: Tx, projectId: string): Promise<number> {
   const { _sum } = await tx.run.aggregate({ where: { projectId }, _sum: { costMicros: true, reservedMicros: true } });
   return (_sum.costMicros ?? 0) + (_sum.reservedMicros ?? 0);
 }
-const NO_BUDGET = () =>
-  `O limite de US$ ${config.projectBudgetUsd.toFixed(2)} deste projeto acabou. Para continuar, aumente PROJECT_BUDGET_USD em apps/server/.env, reinicie o app e responda aqui. Ou cancele o projeto`;
 const sim = (project: ProjectRow, kind: RunKind) => (simulated(project.engine, kind) ? ' (simulado)' : '');
 
 const deadline = () => new Date(Date.now() - config.leaseMs);

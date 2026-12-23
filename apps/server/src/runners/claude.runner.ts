@@ -33,30 +33,42 @@ export class ClaudeRunner implements AgentRunner {
   }
 
   async run(input: RunInput, ctx: RunContext): Promise<unknown> {
+    const spending = { started: false };
+    try {
+      return await this.work(input, ctx, spending);
+    } finally {
+      // Parou antes de o agente começar: nada foi gasto, então devolve a reserva.
+      if (!spending.started) await ctx.saveCost(0);
+    }
+  }
+
+  private async work(input: RunInput, ctx: RunContext, spending: { started: boolean }): Promise<unknown> {
     if (input.kind === 'plano') {
-      const plan = Plan.parse(await this.ask(planPrompt(input), input, ctx));
+      const plan = Plan.parse(await this.ask(planPrompt(input), input, ctx, spending));
       const other = plan.tasks.find((t) => t.agent !== 'dev1');
       if (other) throw new Error(`A tarefa ${other.key} precisa ser da dev1`);
       return plan;
     }
     if (input.kind !== 'codigo' || input.agent !== 'dev1' || !input.folder) throw new NeedsHelp('Esta etapa ainda não usa o Claude');
     const { done, dir } = await prepare(input.folder, input.projectId, input.runId);
-    if (done) {
-      await ctx.saveCost(0);
-      return { summary: done };
-    }
+    if (done) return { summary: done };
     const allowed = input.task.paths.map(toRegExp);
-    const output = WorkOutput.parse(await this.ask(codePrompt(input, allowed.map((r) => r.source)), input, ctx, dir));
+    const output = WorkOutput.parse(await this.ask(codePrompt(input, allowed.map((r) => r.source)), input, ctx, spending, dir));
     ctx.signal.throwIfAborted();
     await commit(input.folder, { runId: input.runId, title: input.task.title, summary: output.summary, allowed });
     return output;
   }
 
-  private async ask(prompt: Prompt, input: RunInput, ctx: RunContext, dir?: string): Promise<unknown> {
+  private async ask(prompt: Prompt, input: RunInput, ctx: RunContext, spending: { started: boolean }, dir?: string): Promise<unknown> {
+    if (!input.budgetUsd)
+      throw new NeedsHelp(
+        `O limite de US$ ${config.projectBudgetUsd.toFixed(2)} deste projeto acabou. Para continuar, aumente PROJECT_BUDGET_USD em apps/server/.env, reinicie o app e responda aqui. Ou cancele o projeto`,
+      );
     const name = `escritorio-${input.runId}`;
     if (!config.agentCommand) await ready(name);
     ctx.signal.throwIfAborted();
     const [file, ...args] = config.agentCommand ?? ['docker', ...container(name, dir)];
+    spending.started = true;
     const child = spawn(file!, args, { cwd: config.agentCommand ? dir : undefined, stdio: ['pipe', 'pipe', 'pipe'] });
     const closed = new Promise<number | null>((resolve, reject) => {
       child.once('error', reject);

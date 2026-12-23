@@ -6,7 +6,7 @@
 | T02 Cena em módulos TypeScript | Codex | Claude | T01 | pronta, revisada pelo Claude |
 | T03 Orquestrador e aprovações | Claude | Codex | T01 | revisada pelo Codex, 5 pontos corrigidos |
 | T04 TestRunner (Waldisney) | Codex | Claude | T01 | a fazer |
-| T05 Primeira entrega real (Neuza e Creusa com Claude) | Claude | Codex | T03 | pronta, falta o Codex revisar e o teste com a chave |
+| T05 Primeira entrega real (Neuza e Creusa com Claude) | Claude | Codex | T03 | revisada pelo Codex, 6 pontos corrigidos, falta o teste com a chave |
 | T06 CodexRunner (Genivaldo) | Codex | Claude | T05 | ficha a escrever |
 | T07 Testes, revisão e design reais (Waldisney, Zuleide e Adalberto) | a definir | a definir | T04, T05 | ficha a escrever |
 

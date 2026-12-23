@@ -2,7 +2,7 @@
 import test, { after, before, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -147,4 +147,61 @@ test('cancelar encerra o agente', async () => {
   const vivo = () => { try { process.kill(pid, 0); return true; } catch { return false; } };
   for (let i = 0; i < 60 && vivo(); i++) await wait(50);
   assert.equal(vivo(), false);
+});
+
+test('revisão: entrega fora da main é recusada', async () => {
+  await liga();
+  const { id } = await s.create();
+  await aprovaPlano(id);
+  const p = await s.until(id, gate('merge'), 'merge');
+  git('landing-teste', 'checkout', '-q', '-b', 'outra');
+  await s.decide(p.approval.id, OK);
+  const q = await s.until(id, (x) => x.approval?.gate === 'ajuda' || x.status === 'concluido', 'ajuda');
+  assert.equal(q.approval?.gate, 'ajuda');
+  assert.equal(git('landing-teste', 'rev-list', '--count', 'outra'), '1');
+});
+
+test('revisão: entregas nunca ficam dentro do escritório, nem por link', () => {
+  const escritorio = fileURLToPath(new URL('../../..', import.meta.url));
+  symlinkSync(escritorio, join(dir, 'link'));
+  const tenta = (alvo) => {
+    try {
+      return execFileSync('node', ['-e', 'import("./dist/config.js").then((m) => console.log(m.config.deliveriesDir))'], {
+        cwd: join(escritorio, 'apps/server'), env: { ...process.env, ENTREGAS_DIR: alvo }, encoding: 'utf8', stdio: 'pipe',
+      }).trim();
+    } catch { return 'recusou'; }
+  };
+  for (const alvo of [escritorio, join(escritorio, 'novas/entregas'), join(dir, 'link/x'), 'relativa']) assert.equal(tenta(alvo), 'recusou', alvo);
+  assert.equal(tenta(join(dir, 'ok')), join(dir, 'ok'));
+});
+
+test('revisão: agentes desligados não contam gasto', async () => {
+  await liga({}, { AGENT_COMMAND: 'null', AGENT_IMAGE: 'office-nao-existe:x' });
+  const { id } = await s.create();
+  assert.equal((await s.until(id, gate('ajuda'), 'ajuda')).spentUsd, 0);
+});
+
+test('revisão: trabalho já gravado é aproveitado mesmo sem saldo', async () => {
+  await liga();
+  const { id } = await s.create();
+  await aprovaPlano(id);
+  await s.until(id, gate('merge'), 'merge');
+  await s.stop('SIGKILL');
+  // Como se o servidor tivesse caído logo depois do commit da Creusa.
+  await db.rows(`DELETE FROM "Approval" WHERE gate = 'merge'`);
+  await db.rows(`DELETE FROM "Run" WHERE kind IN ('testes', 'revisao')`);
+  await db.rows(`UPDATE "Run" SET status = 'executando', "costMicros" = 0, "reservedMicros" = 1950000, "heartbeatAt" = now() - interval '1 day' WHERE kind = 'codigo'`);
+  await db.rows(`UPDATE "Project" SET status = 'rodando'`);
+  await liga();
+  const p = await s.until(id, (x) => x.approval, 'merge de novo');
+  assert.equal(p.approval.gate, 'merge');
+  assert.equal(chamadas().length, 2);
+});
+
+test('revisão: arquivo ignorado pelo Git também é entregue', async () => {
+  await liga({ ignora: true });
+  const { id } = await s.create();
+  await aprovaPlano(id);
+  await s.until(id, gate('merge'), 'merge');
+  assert.match(git('landing-teste', 'ls-tree', '-r', '--name-only', 'creusa'), /css\/extra\.css/);
 });

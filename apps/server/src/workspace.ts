@@ -41,7 +41,8 @@ export async function prepare(folder: string, projectId: string, runId: string):
 export async function commit(folder: string, input: { runId: string; title: string; summary: string; allowed: RegExp[] }): Promise<void> {
   const dir = workDir(folder);
   await inspect(dir);
-  await git(folder, ['add', '-A', '--', '.'], dir);
+  // -f: um .gitignore do agente não pode esconder arquivo da conferência nem da entrega.
+  await git(folder, ['add', '-A', '-f', '--', '.'], dir);
   const changed = (await git(folder, ['diff-index', '--cached', '--name-only', '-z', BRANCH], dir)).split('\0').filter(Boolean);
   const outside = changed.filter((f) => !input.allowed.some((r) => r.test(f)));
   if (outside.length) throw new Error(`Mexeu fora do combinado: ${outside.slice(0, 5).join(', ')}`);
@@ -57,6 +58,8 @@ export async function commit(folder: string, input: { runId: string; title: stri
 /** Leva o trabalho aprovado para a `main`. Repetir não muda nada. */
 export async function deliver(folder: string): Promise<string> {
   const dir = finalDir(folder);
+  if ((await git(folder, ['rev-parse', '--abbrev-ref', 'HEAD'])).trim() !== 'main')
+    throw new NeedsHelp(`A pasta ${dir} está em outra branch. Volte para a main antes da entrega`);
   // Queda no meio do merge anterior: volta ao ponto de partida antes de tentar de novo.
   if (existsSync(join(dir, '.git', 'MERGE_HEAD'))) await git(folder, ['merge', '--abort'], dir);
   if ((await git(folder, ['status', '--porcelain'], dir)).trim())

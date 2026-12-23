@@ -1,8 +1,20 @@
-import { existsSync } from 'node:fs';
+import { existsSync, realpathSync } from 'node:fs';
+import { basename, dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Engine } from '@office/contracts';
 
 if (existsSync('.env')) process.loadEnvFile('.env');
+
+const office = realpathSync(fileURLToPath(new URL('../../..', import.meta.url)));
+
+/** Os projetos entregues nunca ficam dentro do escritório, nem por um link. */
+function outsideOffice(path: string): string {
+  const real = (p: string): string => (existsSync(p) ? realpathSync(p) : join(real(dirname(p)), basename(p)));
+  const target = real(resolve(path));
+  const inside = relative(office, target);
+  if (inside !== '..' && !inside.startsWith('../')) throw new Error(`ENTREGAS_DIR precisa ficar fora de ${office}`);
+  return target;
+}
 
 const n = (name: string, fallback: number) => Number(process.env[name] ?? fallback);
 
@@ -20,7 +32,7 @@ export const config = {
   maxTries: n('MAX_TRIES', 3),
   /** Vale para projetos novos; cada projeto guarda o seu. */
   engine: Engine.parse(process.env.ENGINE ?? 'fake'),
-  deliveriesDir: process.env.ENTREGAS_DIR ?? fileURLToPath(new URL('../../../../jesgas-entregas', import.meta.url)),
+  deliveriesDir: outsideOffice(process.env.ENTREGAS_DIR || join(dirname(office), 'jesgas-entregas')),
   projectBudgetUsd: n('PROJECT_BUDGET_USD', 2),
   runBudgetUsd: n('RUN_BUDGET_USD', 0.75),
   runTimeoutMs: n('RUN_TIMEOUT_MS', 600_000),
