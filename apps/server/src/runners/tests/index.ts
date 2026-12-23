@@ -22,6 +22,7 @@ interface CheckResult {
   output: string
 }
 
+const DRAIN_MS = 100
 const OUTPUT_LIMIT = 8 * 1024
 
 function runCommand(
@@ -59,15 +60,34 @@ function runCommand(
       }
     }
 
+    let drainTimer: NodeJS.Timeout | undefined
     const timer = setTimeout(() => {
       timedOut = true
       stop()
     }, timeoutMs)
     signal?.addEventListener('abort', stop, { once: true })
 
-    child.once('close', exitCode => {
+    function clearDeadline() {
       clearTimeout(timer)
       signal?.removeEventListener('abort', stop)
+    }
+
+    child.once('exit', () => {
+      clearDeadline()
+      stop()
+      // Um descendente em outra sessão pode manter os pipes abertos indefinidamente.
+      drainTimer = setTimeout(() => {
+        child.stdout.destroy()
+        child.stderr.destroy()
+        finish(child.exitCode)
+      }, DRAIN_MS)
+    })
+    child.once('close', finish)
+
+    function finish(exitCode: number | null) {
+      child.removeListener('close', finish)
+      clearDeadline()
+      clearTimeout(drainTimer)
       // Bytes inválidos podem ocupar mais espaço após a decodificação UTF-8.
       const encoded = Buffer.from(tail.toString('utf8'))
       let start = Math.max(0, encoded.length - OUTPUT_LIMIT)
@@ -79,7 +99,7 @@ function runCommand(
         timedOut,
         output: encoded.toString('utf8', start),
       })
-    })
+    }
   })
 }
 
