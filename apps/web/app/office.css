@@ -95,8 +95,16 @@ button.go {
   z-index: 5;
   pointer-events: none;
 }
+/* O letreiro do telhado é o título; este fica só para leitor de tela. */
 #topo h1 {
-  font-size: clamp(20px, 3vw, 32px);
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+#topo div {
+  margin-left: auto;
 }
 #topo div {
   flex: none;
