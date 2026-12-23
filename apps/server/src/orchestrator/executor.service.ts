@@ -4,6 +4,7 @@ import type { Subscription } from 'rxjs';
 import { config } from '../config.js';
 import { Db } from '../db.js';
 import type { Run } from '../generated/client.js';
+import { NeedsHelp } from '../runners/errors.js';
 import { RUNNERS, type RunInput, type Runners } from '../runners/runner.js';
 import { OrchestratorService } from './orchestrator.service.js';
 
@@ -24,7 +25,9 @@ export class ExecutorService implements OnApplicationBootstrap, OnModuleDestroy,
     @Inject(RUNNERS) private readonly runners: Runners,
   ) {}
 
-  onApplicationBootstrap() {
+  async onApplicationBootstrap() {
+    for (const runner of new Set(Object.values(this.runners).flatMap((r) => Object.values(r))))
+      await runner.start?.().catch((err) => this.log.warn(err));
     this.subs.push(
       this.orchestrator.wake.subscribe(() => void this.pump()),
       this.orchestrator.cancelled.subscribe((id) => {
@@ -76,20 +79,26 @@ export class ExecutorService implements OnApplicationBootstrap, OnModuleDestroy,
     }, config.leaseMs / 4);
     stop.signal.addEventListener('abort', () => clearInterval(beat), { once: true });
     try {
-      const output = await this.runners[run.kind as RunKind].run(input, {
+      const output = await this.runners[input.engine][run.kind as RunKind].run(input, {
         signal: stop.signal,
         emit: async (event) => {
           if (!(await this.orchestrator.report(run, { ...event, agent: run.agent as AgentId }))) stop.abort();
           stop.signal.throwIfAborted();
         },
         saveSession: async (sessionId) => void (await this.db.run.updateMany({ where: mine, data: { sessionId } })),
+        // Vale mesmo se a execução já foi cancelada: o dinheiro foi gasto.
+        saveCost: async (usd) =>
+          void (await this.db.run.updateMany({
+            where: { id: run.id, attempt: run.attempt },
+            data: { costMicros: { increment: Math.ceil(usd * 1e6) }, reservedMicros: 0 },
+          })),
       });
       stop.signal.throwIfAborted();
       await this.orchestrator.finish(run, output);
     } catch (err) {
       if (stop.signal.aborted) return;
       this.log.warn(`${run.kind} de ${run.agent} falhou: ${String(err)}`);
-      await this.orchestrator.fail(run, err instanceof Error ? err.message : String(err)).catch((e) => this.log.error(e));
+      await this.orchestrator.fail(run, err instanceof Error ? err.message : String(err), !(err instanceof NeedsHelp)).catch((e) => this.log.error(e));
     } finally {
       clearInterval(beat);
     }

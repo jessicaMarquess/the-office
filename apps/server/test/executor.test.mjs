@@ -26,7 +26,7 @@ test('execução sem sinal é interrompida antes de ser reassumida', async () =>
   };
   const prisma = new Db();
   const orq = new OrchestratorService(prisma, new EventsService(prisma));
-  const exec = new ExecutorService(prisma, orq, { plano: lento });
+  const exec = new ExecutorService(prisma, orq, { fake: { plano: lento } });
   exec.onApplicationBootstrap();
   try {
     const { id } = await orq.create('x');

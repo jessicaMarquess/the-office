@@ -1,6 +1,20 @@
-import { existsSync } from 'node:fs';
+import { existsSync, realpathSync } from 'node:fs';
+import { basename, dirname, join, relative, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { Engine } from '@office/contracts';
 
 if (existsSync('.env')) process.loadEnvFile('.env');
+
+const office = realpathSync(fileURLToPath(new URL('../../..', import.meta.url)));
+
+/** Os projetos entregues nunca ficam dentro do escritório, nem por um link. */
+function outsideOffice(path: string): string {
+  const real = (p: string): string => (existsSync(p) ? realpathSync(p) : join(real(dirname(p)), basename(p)));
+  const target = real(resolve(path));
+  const inside = relative(office, target);
+  if (inside !== '..' && !inside.startsWith('../')) throw new Error(`ENTREGAS_DIR precisa ficar fora de ${office}`);
+  return target;
+}
 
 const n = (name: string, fallback: number) => Number(process.env[name] ?? fallback);
 
@@ -16,6 +30,17 @@ export const config = {
   pollMs: n('POLL_MS', 500),
   /** Voltas de correção antes de chamar a Jessica. */
   maxTries: n('MAX_TRIES', 3),
+  /** Vale para projetos novos; cada projeto guarda o seu. */
+  engine: Engine.parse(process.env.ENGINE ?? 'fake'),
+  deliveriesDir: outsideOffice(process.env.ENTREGAS_DIR || join(dirname(office), 'jesgas-entregas')),
+  projectBudgetUsd: n('PROJECT_BUDGET_USD', 2),
+  runBudgetUsd: n('RUN_BUDGET_USD', 0.75),
+  runTimeoutMs: n('RUN_TIMEOUT_MS', 600_000),
+  claudeModel: process.env.CLAUDE_MODEL ?? 'claude-sonnet-5-6',
+  agentImage: process.env.AGENT_IMAGE ?? 'office-agent-claude:local',
+  agentNetwork: process.env.AGENT_NETWORK ?? 'office-agentes',
+  /** Só para testes: roda este comando no lugar do container. */
+  agentCommand: JSON.parse(process.env.AGENT_COMMAND ?? 'null') as string[] | null,
   fakeStepMs: n('FAKE_STEP_MS', 3500),
   /** Resultado por rodada, ex.: {"revisao:api":[false]} reprova só a primeira. */
   fakeScript: JSON.parse(process.env.FAKE_SCRIPT ?? '{"revisao:api":[false]}') as Record<string, boolean[]>,

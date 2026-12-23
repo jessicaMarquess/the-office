@@ -7,11 +7,15 @@ import { EventsService } from './events.service.js';
 import { ExecutorService } from './orchestrator/executor.service.js';
 import { OrchestratorService } from './orchestrator/orchestrator.service.js';
 import { ApprovalsController, ProjectsController } from './projects.controller.js';
+import { ClaudeRunner } from './runners/claude.runner.js';
+import { DeliveryRunner } from './runners/delivery.runner.js';
 import { FakeRunner } from './runners/fake.runner.js';
 import { RUNNERS, type Runners } from './runners/runner.js';
 
 const fake = new FakeRunner();
-const runners: Runners = { plano: fake, design: fake, codigo: fake, testes: fake, revisao: fake, entrega: fake };
+const claude = new ClaudeRunner();
+const allFake = { plano: fake, design: fake, codigo: fake, testes: fake, revisao: fake, entrega: fake };
+const runners: Runners = { fake: allFake, claude: { ...allFake, plano: claude, codigo: claude, entrega: new DeliveryRunner() } };
 
 @Module({
   controllers: [ProjectsController, ApprovalsController],

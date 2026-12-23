@@ -13,6 +13,8 @@ model Project {
   stage          String     @default("plano")
   status         String     @default("rodando")
   paused         Boolean    @default(false)
+  engine         String     @default("fake")
+  folder         String?
   idempotencyKey String?    @unique
   createdAt      DateTime   @default(now())
   events         Event[]
@@ -65,6 +67,9 @@ model Run {
   output      Json?
   error       String?
   sessionId   String?
+  /// gasto em milionésimos de dólar; a reserva conta como gasto até o custo chegar
+  costMicros     Int    @default(0)
+  reservedMicros Int    @default(0)
   heartbeatAt DateTime?
   createdAt   DateTime  @default(now())
   finishedAt  DateTime?

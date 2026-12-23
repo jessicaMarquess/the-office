@@ -12,5 +12,31 @@ services:
       test: ["CMD-SHELL", "pg_isready -U office"]
       interval: 2s
       retries: 20
+
+  # Único lugar com a chave da Anthropic. Os agentes só enxergam este serviço.
+  repassador:
+    profiles: ["claude"]
+    build: apps/agent-claude
+    image: ${AGENT_IMAGE:-office-agent-claude:local}
+    command: ["node", "src/relay.ts"]
+    env_file:
+      - path: apps/agent-claude/.env
+        required: false
+    networks: [default, agentes]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges"]
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8080/saude').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+      interval: 3s
+      retries: 10
+
+networks:
+  # Sem saída para a internet.
+  agentes:
+    name: ${AGENT_NETWORK:-office-agentes}
+    internal: true
+
 volumes:
   db:

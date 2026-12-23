@@ -8,6 +8,8 @@ export const Stage = z.enum(['plano', 'design', 'codigo', 'revisao', 'entrega', 
 export const ProjectStatus = z.enum(['rodando', 'aguardando', 'concluido', 'cancelado']);
 export const RunKind = z.enum(['plano', 'design', 'codigo', 'testes', 'revisao', 'entrega']);
 export const Gate = z.enum(['plano', 'merge', 'ajuda']);
+/** Quem trabalha no projeto: ninguém de verdade, ou o Claude. */
+export const Engine = z.enum(['fake', 'claude']);
 export const DevId = z.enum(['dev1', 'dev2']);
 
 /** O que um motor (Claude, Codex, testes) emite. `seq` e `at` só existem depois de gravar. */
@@ -42,16 +44,26 @@ export const CreateProject = z.object({ prompt: z.string().trim().min(1).max(200
 
 /* ---------- o que cada etapa devolve ---------- */
 const short = z.string().trim().min(1).max(200);
+/** Só caminhos dentro do projeto, e nunca o `.git`. */
+const safePath = short.refine(
+  (p) => !/^[/~]|\\|^[a-z]:/i.test(p) && !p.split('/').some((x) => x === '..' || x.toLowerCase() === '.git'),
+  'caminho fora do projeto',
+);
 export const PlanTask = z.object({
   key: z.string().regex(/^[a-z][a-z0-9-]{0,30}$/),
   agent: z.enum(['design', 'dev1', 'dev2']),
   title: short,
   acceptance: z.array(short).min(1).max(8),
-  paths: z.array(short).min(1).max(20),
+  paths: z.array(safePath).min(1).max(20),
 });
 const inside = (a: string, b: string) => a === b || a.startsWith(b.replace(/[/*]+$/, '') + '/');
 export const Plan = z
-  .object({ summary: z.string().trim().min(1).max(600), tasks: z.array(PlanTask).min(1).max(8) })
+  .object({
+    /** Vira o nome da pasta. */
+    name: z.string().regex(/^[a-z0-9]+(-[a-z0-9]+)*$/).max(40).optional(),
+    summary: z.string().trim().min(1).max(600),
+    tasks: z.array(PlanTask).min(1).max(8),
+  })
   .superRefine(({ tasks }, ctx) => {
     if (new Set(tasks.map((t) => t.key)).size < tasks.length) ctx.addIssue('duas tarefas com a mesma key');
     if (!tasks.some((t) => t.agent !== 'design')) ctx.addIssue('o plano precisa de pelo menos uma tarefa de dev');
@@ -104,6 +116,11 @@ export const Project = z.object({
   status: ProjectStatus,
   paused: z.boolean(),
   approval: Approval.nullable(),
+  engine: Engine,
+  /** Onde abrir os arquivos: a pasta de trabalho até a entrega, depois a definitiva. */
+  folder: z.string().nullable(),
+  spentUsd: z.number(),
+  budgetUsd: z.number(),
   createdAt: z.iso.datetime(),
 });
 
@@ -121,4 +138,5 @@ export type Plan = z.infer<typeof Plan>;
 export type PlanTask = z.infer<typeof PlanTask>;
 export type Approval = z.infer<typeof Approval>;
 export type Decision = z.infer<typeof Decision>;
+export type Engine = z.infer<typeof Engine>;
 export type Notice = z.infer<typeof Notice>;

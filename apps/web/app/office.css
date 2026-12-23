@@ -245,6 +245,36 @@ button:disabled {
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
 }
+#entrega {
+  background: var(--terra2);
+  padding: 12px;
+  border-radius: 4px;
+}
+.gasto {
+  margin: 6px 0 0;
+  font-size: 14px;
+  color: var(--soft);
+}
+#andamento .gasto {
+  font-size: 14px;
+  margin-top: 6px;
+}
+.pasta {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: center;
+}
+.pasta code {
+  font-size: 13px;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+#entrega .pasta button {
+  background: var(--menta);
+  color: #12342a;
+}
 #andamento div {
   display: flex;
   flex-wrap: wrap;

@@ -26,13 +26,26 @@ export default function Pedido({
   }
   const ativo =
     projeto?.status === 'rodando' || projeto?.status === 'aguardando';
-  if (!projeto || !ativo) return <Novo acoes={acoes} fazer={fazer} ocupado={ocupado} />;
+  if (!projeto || !ativo)
+    return (
+      <>
+        {projeto?.status === 'concluido' && projeto.folder && (
+          <section id="entrega" aria-label="Projeto entregue">
+            <h2>Projeto entregue</h2>
+            <Pasta caminho={projeto.folder} />
+            <Gasto projeto={projeto} />
+          </section>
+        )}
+        <Novo acoes={acoes} fazer={fazer} ocupado={ocupado} />
+      </>
+    );
   return (
     <>
       {projeto.approval && (
         <Decisao
           key={projeto.approval.id}
           aprovacao={projeto.approval}
+          projeto={projeto}
           acoes={acoes}
           fazer={fazer}
           ocupado={ocupado}
@@ -43,6 +56,7 @@ export default function Pedido({
           <b>{projeto.paused ? 'Equipe pausada: ' : 'Fazendo: '}</b>
           {projeto.prompt}
         </p>
+        <Gasto projeto={projeto} />
         <div>
           <button
             disabled={ocupado}
@@ -100,12 +114,52 @@ function Novo({ acoes, fazer, ocupado }: Comum) {
   );
 }
 
+const dolar = (n: number) =>
+  'US$ ' +
+  n.toLocaleString('pt-BR', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  });
+
+function Gasto({ projeto: p }: { projeto: Project }) {
+  if (p.engine === 'fake') return null;
+  return (
+    <p className="gasto">
+      Gasto estimado: {dolar(p.spentUsd)} de {dolar(p.budgetUsd)}
+    </p>
+  );
+}
+
+function Pasta({ caminho }: { caminho: string }) {
+  const [copiado, setCopiado] = useState(false);
+  return (
+    <div className="pasta">
+      <code>{caminho}</code>
+      <button
+        type="button"
+        onClick={() =>
+          navigator.clipboard.writeText(caminho).then(
+            () => setCopiado(true),
+            () => setCopiado(false),
+          )
+        }
+      >
+        {copiado ? 'Copiado' : 'Copiar'}
+      </button>
+    </div>
+  );
+}
+
 function Decisao({
   aprovacao: a,
+  projeto,
   acoes,
   fazer,
   ocupado,
-}: Comum & { aprovacao: NonNullable<Project['approval']> }) {
+}: Comum & {
+  aprovacao: NonNullable<Project['approval']>;
+  projeto: Project;
+}) {
   const [texto, setTexto] = useState('');
   const [quem, setQuem] = useState<'dev1' | 'dev2'>('dev1');
   const decidir = (d: Decision) => fazer(() => acoes.current.decidir(d));
@@ -113,6 +167,12 @@ function Decisao({
     <section id="pedido" aria-live="polite">
       <h2>{a.title}</h2>
       <p>{a.summary}</p>
+      {a.gate === 'merge' && projeto.folder && (
+        <>
+          <Pasta caminho={projeto.folder} />
+          <small>Só para olhar: o que você mudar aqui se perde no ajuste.</small>
+        </>
+      )}
       {a.plan && (
         <ul>
           {a.plan.tasks.map((t) => (
@@ -144,7 +204,7 @@ function Decisao({
             });
         }}
       >
-        {a.gate === 'merge' && (
+        {a.gate === 'merge' && projeto.engine === 'fake' && (
           <select
             id="quem"
             aria-label="Quem faz o ajuste"

@@ -8,10 +8,12 @@
   "scripts": {
     "setup:tudo": "pnpm install && pnpm build:base && docker compose up -d --wait && pnpm db:migrate",
     "build:base": "pnpm --filter @office/contracts build && pnpm --filter @office/server build",
-    "build": "pnpm build:base && pnpm --filter @office/web build",
+    "build": "pnpm build:base && pnpm --filter @office/agent-claude typecheck && pnpm --filter @office/web build",
     "db:migrate": "pnpm --filter @office/server exec prisma migrate deploy",
     "dev": "pnpm build:base && pnpm --parallel --filter @office/server --filter @office/web start:dev",
     "check": "pnpm build && pnpm -r test",
+    "agentes:ligar": "docker compose --profile claude up -d --build --wait repassador",
+    "agentes:desligar": "docker compose --profile claude rm -sf repassador",
     "agente": "bash scripts/agente.sh"
   },
   "devDependencies": {

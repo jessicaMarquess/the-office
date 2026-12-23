@@ -1,0 +1,7 @@
+-- AlterTable
+ALTER TABLE "Project" ADD COLUMN "engine" TEXT NOT NULL DEFAULT 'fake',
+ADD COLUMN "folder" TEXT;
+
+-- AlterTable
+ALTER TABLE "Run" ADD COLUMN "costMicros" INTEGER NOT NULL DEFAULT 0,
+ADD COLUMN "reservedMicros" INTEGER NOT NULL DEFAULT 0;
