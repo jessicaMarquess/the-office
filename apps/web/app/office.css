@@ -1,0 +1,256 @@
+:root {
+  color-scheme: dark;
+  --terra: #43203f;
+  --terra2: #5a2e54;
+  --ink: #fff6fb;
+  --soft: #e3c3dc;
+  --menta: #7ff0c4;
+  --coral: #ff7a66;
+}
+* {
+  box-sizing: border-box;
+  min-width: 0;
+}
+body {
+  margin: 0;
+  background: var(--terra);
+  color: var(--ink);
+  font:
+    16px/1.5 Figtree,
+    system-ui,
+    sans-serif;
+  overflow-x: clip;
+}
+h1,
+h2,
+.px {
+  font-family: 'Pixelify Sans', 'Courier New', monospace;
+  line-height: 1.05;
+  margin: 0;
+}
+button,
+input {
+  font: inherit;
+  font-size: 16px;
+  min-height: 44px;
+  border-radius: 4px;
+  border: 0;
+  padding: 0 16px;
+}
+button {
+  background: var(--terra2);
+  color: var(--ink);
+  font-weight: 600;
+  cursor: pointer;
+}
+button:hover {
+  filter: brightness(1.15);
+}
+button.go {
+  background: var(--menta);
+  color: #12342a;
+}
+:focus-visible {
+  outline: 3px solid #fff;
+  outline-offset: 2px;
+}
+[hidden] {
+  display: none !important;
+}
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+
+#palco {
+  position: relative;
+  overflow: hidden;
+  background: #8ed8f2;
+  min-height: 272px;
+}
+#palco canvas {
+  display: block;
+  image-rendering: pixelated;
+  width: 100%;
+}
+#topo {
+  position: absolute;
+  inset: 12px 16px auto;
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+  color: #17384a;
+  z-index: 5;
+  pointer-events: none;
+}
+#topo h1 {
+  font-size: clamp(20px, 3vw, 32px);
+}
+#topo div {
+  flex: none;
+  display: flex;
+  gap: 6px;
+  pointer-events: auto;
+}
+#topo button {
+  background: #fff;
+  color: #17384a;
+  padding: 0 12px;
+}
+.fala {
+  position: absolute;
+  left: 0;
+  top: 0;
+  max-width: 150px;
+  width: max-content;
+  background: #fff;
+  color: #2b1a35;
+  font:
+    500 14px/1.15 'Pixelify Sans',
+    monospace;
+  padding: 5px 8px;
+  border-radius: 3px;
+  box-shadow: 0 0 0 2px #2b1a35;
+  pointer-events: none;
+  z-index: 3;
+  overflow-wrap: anywhere;
+}
+.fala::after {
+  content: '';
+  position: absolute;
+  left: calc(50% - 4px);
+  bottom: -8px;
+  width: 8px;
+  height: 6px;
+  background: #2b1a35;
+}
+.fala.pede {
+  background: var(--menta);
+}
+
+main {
+  max-width: 1240px;
+  margin: auto;
+  padding: 20px 16px 40px;
+  display: grid;
+  gap: 22px;
+}
+form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
+}
+form label {
+  grid-column: 1/-1;
+  font-size: 20px;
+}
+input {
+  background: #fff;
+  color: #2b1a35;
+  width: 100%;
+}
+
+#nota {
+  margin: 0;
+  color: var(--soft);
+  font-size: 14px;
+}
+#etapas {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 4px;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  font-size: 14px;
+}
+#etapas li {
+  border-top: 8px solid var(--terra2);
+  padding-top: 6px;
+  color: var(--soft);
+}
+#etapas li.ok {
+  border-color: var(--menta);
+}
+#etapas li.on {
+  border-color: var(--coral);
+  color: #fff;
+  font-weight: 700;
+}
+
+#baixo {
+  display: grid;
+  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+  gap: 28px;
+}
+h2 {
+  font-size: 24px;
+  margin-bottom: 12px;
+}
+#time {
+  display: grid;
+  gap: 6px;
+}
+#time button {
+  display: grid;
+  grid-template-columns: 52px minmax(0, 1fr);
+  gap: 12px;
+  align-items: center;
+  text-align: left;
+  padding: 8px;
+  font-weight: 400;
+  line-height: 1.3;
+}
+#time button[aria-pressed='true'] {
+  box-shadow: inset 0 0 0 3px var(--menta);
+}
+#time canvas {
+  width: 52px;
+  height: 52px;
+  image-rendering: pixelated;
+  border-radius: 3px;
+}
+#time b {
+  font-size: 17px;
+}
+#time span {
+  display: block;
+  font-size: 14px;
+  color: var(--soft);
+}
+#time em {
+  font-style: normal;
+  display: block;
+  font-size: 15px;
+}
+#log {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  height: 470px;
+  overflow-y: auto;
+  font-size: 15px;
+}
+#log li {
+  padding: 7px 0;
+  border-bottom: 1px solid var(--terra2);
+}
+#log b {
+  color: var(--menta);
+}
+@media (max-width: 640px) {
+  #baixo {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  #log {
+    height: 260px;
+  }
+  #etapas {
+    font-size: 13px;
+  }
+}
