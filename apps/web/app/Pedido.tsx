@@ -1,20 +1,23 @@
 'use client';
 import { useEffect, useState, type RefObject } from 'react';
-import type { Changes, Decision, Project } from '../../../packages/contracts/src';
-import { equipe } from '../src/office/characters';
+import type { Project } from '../../../packages/contracts/src';
 import {
   buscarRepos,
   type useOfficeEvents,
 } from '../src/office/useOfficeEvents';
+import Chamado from './Chamado';
+import { dolar, Pasta } from './partes';
 
 type Acoes = ReturnType<typeof useOfficeEvents>['acoes'];
 
 /** Pedido novo, projeto andando ou decisão pendente: sempre no mesmo lugar do painel. */
 export default function Pedido({
   projeto,
+  aviso,
   acoes,
 }: {
   projeto: Project | null;
+  aviso: string;
   acoes: Acoes;
 }) {
   const [ocupado, setOcupado] = useState(false);
@@ -54,13 +57,13 @@ export default function Pedido({
   return (
     <>
       {projeto.approval && (
-        <Decisao
+        <Chamado
           key={projeto.approval.id}
           aprovacao={projeto.approval}
           projeto={projeto}
-          acoes={acoes}
-          fazer={fazer}
+          aviso={aviso}
           ocupado={ocupado}
+          decidir={(d) => fazer(() => acoes.current.decidir(d))}
         />
       )}
       <section id="andamento" aria-label="Projeto em andamento">
@@ -176,154 +179,12 @@ function Novo({ acoes, fazer, ocupado }: Comum) {
   );
 }
 
-const dolar = (n: number) =>
-  'US$ ' +
-  n.toLocaleString('pt-BR', {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  });
-
 function Gasto({ projeto: p }: { projeto: Project }) {
   if (p.engine === 'fake') return null;
   return (
     <p className="gasto">
       Gasto estimado: {dolar(p.spentUsd)} de {dolar(p.budgetUsd)}
     </p>
-  );
-}
-
-function Pasta({ caminho }: { caminho: string }) {
-  const [copiado, setCopiado] = useState(false);
-  return (
-    <div className="pasta">
-      <code>{caminho}</code>
-      <button
-        type="button"
-        onClick={() =>
-          navigator.clipboard.writeText(caminho).then(
-            () => setCopiado(true),
-            () => setCopiado(false),
-          )
-        }
-      >
-        {copiado ? 'Copiado' : 'Copiar'}
-      </button>
-    </div>
-  );
-}
-
-function Mudancas({ mudancas: m }: { mudancas: Changes }) {
-  if (!m.total) return <p>Nenhum arquivo mudou.</p>;
-  return (
-    <details className="mudancas">
-      <summary>
-        {m.total === 1 ? '1 arquivo mudou' : `${m.total} arquivos mudaram`}
-      </summary>
-      <ul>
-        {m.files.map((f) => (
-          <li key={f.path}>
-            <code>{f.path}</code>{' '}
-            <small>
-              {f.added === null
-                ? 'binário'
-                : `+${f.added} −${f.removed ?? 0}`}
-            </small>
-          </li>
-        ))}
-      </ul>
-      {m.total > m.files.length && (
-        <small>Mostrando os {m.files.length} primeiros.</small>
-      )}
-    </details>
-  );
-}
-
-function Decisao({
-  aprovacao: a,
-  projeto,
-  acoes,
-  fazer,
-  ocupado,
-}: Comum & {
-  aprovacao: NonNullable<Project['approval']>;
-  projeto: Project;
-}) {
-  const [texto, setTexto] = useState('');
-  const [quem, setQuem] = useState<'dev1' | 'dev2'>('dev1');
-  const decidir = (d: Decision) => fazer(() => acoes.current.decidir(d));
-  return (
-    <section id="pedido" aria-live="polite">
-      <h2>{a.title}</h2>
-      <p>{a.summary}</p>
-      {a.changes && <Mudancas mudancas={a.changes} />}
-      {a.gate === 'merge' && projeto.folder && (
-        <>
-          <Pasta caminho={projeto.folder} />
-          <small>Só para olhar: o que você mudar aqui se perde no ajuste.</small>
-        </>
-      )}
-      {a.plan && (
-        <ul>
-          {a.plan.tasks.map((t) => (
-            <li key={t.key}>
-              <b>{equipe[t.agent].nome}:</b> {t.title}
-              <small>{t.acceptance.join('. ')}</small>
-            </li>
-          ))}
-        </ul>
-      )}
-      {a.gate !== 'ajuda' && (
-        <button
-          className="sim"
-          disabled={ocupado}
-          onClick={() => decidir({ decision: 'aprovado' })}
-        >
-          {a.gate === 'plano'
-            ? 'Aprovar o plano'
-            : projeto.repo
-              ? 'Aprovar e criar a branch'
-              : 'Aprovar o merge'}
-        </button>
-      )}
-      <form
-        onSubmit={(e) => {
-          e.preventDefault();
-          const feedback = texto.trim();
-          if (feedback)
-            void decidir({
-              decision: 'ajustar',
-              feedback,
-              ...(a.gate === 'merge' ? { agent: quem } : {}),
-            });
-        }}
-      >
-        {a.gate === 'merge' && projeto.engine === 'fake' && (
-          <select
-            id="quem"
-            aria-label="Quem faz o ajuste"
-            value={quem}
-            onChange={(e) =>
-              setQuem(e.target.value === 'dev2' ? 'dev2' : 'dev1')
-            }
-          >
-            <option value="dev1">{equipe.dev1.nome} faz o ajuste</option>
-            <option value="dev2">{equipe.dev2.nome} faz o ajuste</option>
-          </select>
-        )}
-        <input
-          id="ajuste"
-          value={texto}
-          maxLength={1000}
-          autoComplete="off"
-          aria-label={a.gate === 'ajuda' ? 'O que a equipe deve fazer' : 'O que você quer mudar'}
-          placeholder={a.gate === 'ajuda' ? 'O que fazer?' : 'O que mudar?'}
-          onChange={(e) => setTexto(e.target.value)}
-        />
-        <button disabled={ocupado || !texto.trim()}>
-          {a.gate === 'ajuda' ? 'Tentar de novo' : 'Pedir ajuste'}
-        </button>
-      </form>
-    </section>
   );
 }
 

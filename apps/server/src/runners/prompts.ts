@@ -24,7 +24,8 @@ Regras do plano:
 - "paths" são os arquivos que a tarefa pode criar ou alterar, relativos à pasta do projeto. Seja folgada: inclua pastas de estilos, scripts e imagens.
 - "acceptance" são frases que dá para conferir olhando o resultado.
 - "name" é um nome curto para a pasta, como "landing-advocacia".
-- "summary" explica à Jessica, em até três frases, o que ela vai receber. Se o pedido depende de algo que a equipe não consegue agora, como consultar sites ou publicar, diga isso ali com clareza.`;
+- "summary" explica à Jessica, em até três frases, o que ela vai receber. Se o pedido depende de algo que a equipe não consegue agora, como consultar sites ou publicar, diga isso ali com clareza.
+- Este é um projeto novo, em uma pasta vazia. Se o pedido fala em voltar, mudar ou continuar algo que já existe, comece o "summary" avisando que a equipe não está vendo esse projeto e que ela deve cancelar e escolhê-lo na lista antes de mandar o pedido.`;
 
 const CODE = `Você é a Creusa, dev front-end. Faça a tarefa criando e editando arquivos na pasta atual. Responda em português do Brasil.
 

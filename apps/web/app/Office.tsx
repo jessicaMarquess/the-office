@@ -81,7 +81,7 @@ export default function Office() {
         ))}
       </section>
       <main>
-        <Pedido projeto={projeto} acoes={acoes} />
+        <Pedido projeto={projeto} aviso={aviso} acoes={acoes} />
         <ol id="etapas">
           {etapas.map((nome, i) => (
             <li
