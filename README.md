@@ -1,6 +1,6 @@
 # Jesga's Office
 
-Um escritório em pixel art onde agentes de IA trabalham de verdade. Você faz um pedido, a equipe planeja, escreve o código e só te chama nas decisões que importam. O resultado é uma pasta com Git na sua máquina.
+Um escritório em pixel art onde agentes de IA trabalham de verdade. Você faz um pedido, a equipe planeja, escreve o código e só te chama nas decisões que importam. O resultado é uma pasta com Git na sua máquina ou uma branch em um projeto que você já tem.
 
 > **O código coordena, a IA executa, a cena só mostra.**
 
@@ -39,9 +39,21 @@ Os testes criam e apagam um banco próprio e sempre usam o modo simulado.
 
 Cada projeto novo vira uma pasta em `../jesgas-entregas`. A subpasta `.trabalho` é só para olhar: ela é refeita a cada ajuste.
 
+## Como usar
+
+1. Clique em **Novo projeto**. No modal, escolha entre começar do zero ou mexer em um projeto que já existe e conte o que você quer, escrevendo ou falando.
+2. A Neuza lê o pedido e te chama em um modal com o plano: tarefas, critérios de aceite e arquivos que podem mudar. Aprove ou peça um ajuste.
+3. No fim, o modal volta com os arquivos que mudaram e a pasta para conferir. Só depois da sua aprovação a entrega acontece.
+
+Fechar o modal não decide nada nem apaga o que você escreveu, e um aviso no painel deixa voltar. Recarregar a página apaga o texto. A equipe faz um pedido de cada vez.
+
+### Falar em vez de escrever
+
+O botão **Falar** transcreve em português para o campo de texto, no pedido e nos ajustes. Quem transcreve é o navegador (Web Speech API), então use o Chrome ou o Edge. Não gasta crédito da Anthropic e o app não guarda o áudio, mas **no Chrome a voz é enviada ao Google**. O microfone desliga quando o modal fecha.
+
 ### Em um projeto que já existe
 
-Com `ENGINE=claude`, escolha o projeto na lista ao fazer o pedido. Aparecem os repositórios Git que estão ao lado da pasta do escritório e os que a equipe já entregou.
+Precisa de `ENGINE=claude`. Aparecem os repositórios Git que estão ao lado da pasta do escritório e os que a equipe já entregou.
 
 - A equipe trabalha em uma cópia do último commit. Mudanças sem commit ficam de fora.
 - Aprovar cria a branch `escritorio/<nome>` no projeto original. A branch aberta e os seus arquivos não mudam: você junta quando quiser.
@@ -86,6 +98,7 @@ flowchart TB
 | `apps/server/src/runners` | Um motor por tipo de trabalho, todos com a mesma interface |
 | `apps/server/src/workspace.ts` | Único lugar que usa Git nos projetos entregues |
 | `apps/agent-claude` | O que roda no container do agente, e o repassador |
+| `apps/web/app` | O painel e os modais de pedido e de aprovação, com o ditado por voz |
 | `apps/web/src/office` | A cena: prédio, personagens, movimento e leitura dos eventos |
 | `docs` | Plano e uma ficha por tarefa |
 
@@ -107,8 +120,10 @@ flowchart TD
   ajuda -- "você orienta" --> codigo
   revisao -- sim --> ok2{"Você aprova<br/>o merge?"}
   ok2 -- ajustar --> codigo
-  ok2 -- sim --> entrega([Merge na main e festa])
+  ok2 -- sim --> entrega([Entrega e festa])
 ```
+
+A entrega de um projeto novo é o merge na `main` da pasta dele. Em um projeto que já existe, é uma branch `escritorio/<nome>`.
 
 Existem três momentos em que a equipe espera você: **plano**, **merge** e **ajuda**. O teste vem antes da revisão para não gastar IA com código quebrado. Hoje, com IA de verdade, o plano só tem tarefas da Creusa.
 
@@ -183,6 +198,8 @@ erDiagram
     string status
     string engine
     string folder
+    string repo
+    string branch
   }
   Task {
     uuid id PK
@@ -238,7 +255,7 @@ O que um agente escreve é tratado como não confiável.
 - **Sem internet:** a rede do agente só alcança o repassador, que só encaminha duas rotas da API da Anthropic.
 - **Chave isolada:** ela fica no repassador. O agente nunca a recebe.
 - **Sem terminal:** a Creusa só pode ler, buscar, criar e editar arquivos, e só escreve nos caminhos combinados na tarefa. O servidor confere de novo antes do commit.
-- **Git só no servidor:** a pasta do agente não tem `.git`. Links simbólicos ou um `.git` plantado são recusados, e os hooks ficam desligados.
+- **Git só no servidor:** a pasta do agente não tem `.git`. Links simbólicos ou um `.git` plantado são recusados, e os hooks ficam desligados. Ao olhar um projeto que já existe, os filtros configurados nele também não rodam.
 - **Sem surpresa nas suas pastas:** o app nunca reaproveita uma pasta que já existe, e a entrega para se houver mudanças suas nela.
 
 ## Gasto
@@ -272,6 +289,7 @@ Em `apps/server/.env`, tudo opcional:
 | Tempo real | SSE para eventos, REST para comandos | Quase tudo vai do servidor para a tela, e o SSE retoma de onde parou |
 | Fila | Tabela no próprio PostgreSQL | Muda na mesma transação que o estado |
 | Onde roda | Local, com Docker | O código fica na sua máquina, e o agente, isolado |
+| Voz | Transcrição do navegador | Sem custo de API nem dependência nova, e você confere o texto antes de mandar |
 | Quem revisa | Nunca quem escreveu | Outro modelo enxerga o que o autor deixou passar |
 
 ## Como este projeto é construído
@@ -292,7 +310,8 @@ As regras para os agentes estão em `AGENTS.md`, e a divisão, em `docs/plano.md
 - [x] Orquestrador e aprovações
 - [x] Neuza e Creusa com Claude, em container isolado
 - [x] Primeiro projeto completo com a API real
-- [x] Trabalhar em projetos que já existem
+- [x] Trabalhar em projetos que já existem (falta concluir a primeira entrega com a API real)
+- [x] Pedido e aprovações em modal, com ditado por voz (falta a revisão do Codex)
 - [ ] Testes de verdade com o Waldisney
 - [ ] Genivaldo com Codex
 - [ ] Revisão e design de verdade, com Zuleide e Adalberto
