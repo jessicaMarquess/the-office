@@ -1,17 +1,23 @@
 'use client';
-import { useState, type RefObject } from 'react';
-import type { Decision, Project } from '../../../packages/contracts/src';
-import { equipe } from '../src/office/characters';
-import type { useOfficeEvents } from '../src/office/useOfficeEvents';
+import { useEffect, useState, type RefObject } from 'react';
+import type { Project } from '../../../packages/contracts/src';
+import {
+  buscarRepos,
+  type useOfficeEvents,
+} from '../src/office/useOfficeEvents';
+import Chamado from './Chamado';
+import { dolar, Pasta } from './partes';
 
 type Acoes = ReturnType<typeof useOfficeEvents>['acoes'];
 
 /** Pedido novo, projeto andando ou decisão pendente: sempre no mesmo lugar do painel. */
 export default function Pedido({
   projeto,
+  aviso,
   acoes,
 }: {
   projeto: Project | null;
+  aviso: string;
   acoes: Acoes;
 }) {
   const [ocupado, setOcupado] = useState(false);
@@ -33,6 +39,15 @@ export default function Pedido({
           <section id="entrega" aria-label="Projeto entregue">
             <h2>Projeto entregue</h2>
             <Pasta caminho={projeto.folder} />
+            {projeto.branch && (
+              <>
+                <small>
+                  Está na branch {projeto.branch}. Para juntar na branch
+                  aberta:
+                </small>
+                <Pasta caminho={`git merge ${projeto.branch}`} />
+              </>
+            )}
             <Gasto projeto={projeto} />
           </section>
         )}
@@ -42,20 +57,28 @@ export default function Pedido({
   return (
     <>
       {projeto.approval && (
-        <Decisao
+        <Chamado
           key={projeto.approval.id}
           aprovacao={projeto.approval}
           projeto={projeto}
-          acoes={acoes}
-          fazer={fazer}
+          aviso={aviso}
           ocupado={ocupado}
+          decidir={(d) => fazer(() => acoes.current.decidir(d))}
         />
       )}
       <section id="andamento" aria-label="Projeto em andamento">
         <p>
           <b>{projeto.paused ? 'Equipe pausada: ' : 'Fazendo: '}</b>
           {projeto.prompt}
+          {projeto.repo && ` (em ${projeto.repo})`}
         </p>
+        {projeto.skipped > 0 && (
+          <small>
+            {projeto.skipped === 1
+              ? '1 mudança sem commit ficou de fora da cópia.'
+              : `${projeto.skipped} mudanças sem commit ficaram de fora da cópia.`}
+          </small>
+        )}
         <Gasto projeto={projeto} />
         <div>
           <button
@@ -85,6 +108,23 @@ type Comum = {
 };
 
 function Novo({ acoes, fazer, ocupado }: Comum) {
+  const [repos, setRepos] = useState<string[]>([]);
+  const [repo, setRepo] = useState('');
+  useEffect(() => {
+    let vivo = true;
+    const ler = () =>
+      void buscarRepos().then((lista) => {
+        if (vivo && lista) setRepos(lista);
+      });
+    ler();
+    window.addEventListener('focus', ler);
+    return () => {
+      vivo = false;
+      window.removeEventListener('focus', ler);
+    };
+  }, []);
+  // A escolha nunca muda sozinha: se o projeto sumiu, o servidor recusa o pedido.
+  const opcoes = repo && !repos.includes(repo) ? [repo, ...repos] : repos;
   return (
     <form
       id="ordem"
@@ -92,34 +132,52 @@ function Novo({ acoes, fazer, ocupado }: Comum) {
         e.preventDefault();
         const form = e.currentTarget;
         const prompt = String(new FormData(form).get('prompt') ?? '').trim();
-        if (prompt && (await fazer(() => acoes.current.enviar(prompt))))
+        if (prompt && (await fazer(() => acoes.current.enviar(prompt, repo || undefined))))
           form.reset();
       }}
     >
       <label className="px" htmlFor="projeto">
-        O que a equipe vai construir?
+        {repo
+          ? `O que a equipe vai mudar em ${repo}?`
+          : 'O que a equipe vai construir?'}
       </label>
+      {opcoes.length > 0 && (
+        <select
+          id="onde"
+          aria-label="Em qual projeto"
+          value={repo}
+          onChange={(e) => setRepo(e.target.value)}
+        >
+          <option value="">Projeto novo</option>
+          {opcoes.map((r) => (
+            <option key={r}>{r}</option>
+          ))}
+        </select>
+      )}
       <input
         id="projeto"
         name="prompt"
         maxLength={2000}
         autoComplete="off"
-        placeholder="Ex.: landing page de uma cafeteria"
+        placeholder={
+          repo
+            ? 'Ex.: adicionar um filtro por data na lista'
+            : 'Ex.: landing page de uma cafeteria'
+        }
         required
       />
       <button className="go" disabled={ocupado}>
         Mandar fazer
       </button>
+      {repo && (
+        <small className="cuidado">
+          O código lido vai para a API da Anthropic e gasta crédito. Ninguém
+          roda nem testa o projeto: confira antes de juntar.
+        </small>
+      )}
     </form>
   );
 }
-
-const dolar = (n: number) =>
-  'US$ ' +
-  n.toLocaleString('pt-BR', {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  });
 
 function Gasto({ projeto: p }: { projeto: Project }) {
   if (p.engine === 'fake') return null;
@@ -127,110 +185,6 @@ function Gasto({ projeto: p }: { projeto: Project }) {
     <p className="gasto">
       Gasto estimado: {dolar(p.spentUsd)} de {dolar(p.budgetUsd)}
     </p>
-  );
-}
-
-function Pasta({ caminho }: { caminho: string }) {
-  const [copiado, setCopiado] = useState(false);
-  return (
-    <div className="pasta">
-      <code>{caminho}</code>
-      <button
-        type="button"
-        onClick={() =>
-          navigator.clipboard.writeText(caminho).then(
-            () => setCopiado(true),
-            () => setCopiado(false),
-          )
-        }
-      >
-        {copiado ? 'Copiado' : 'Copiar'}
-      </button>
-    </div>
-  );
-}
-
-function Decisao({
-  aprovacao: a,
-  projeto,
-  acoes,
-  fazer,
-  ocupado,
-}: Comum & {
-  aprovacao: NonNullable<Project['approval']>;
-  projeto: Project;
-}) {
-  const [texto, setTexto] = useState('');
-  const [quem, setQuem] = useState<'dev1' | 'dev2'>('dev1');
-  const decidir = (d: Decision) => fazer(() => acoes.current.decidir(d));
-  return (
-    <section id="pedido" aria-live="polite">
-      <h2>{a.title}</h2>
-      <p>{a.summary}</p>
-      {a.gate === 'merge' && projeto.folder && (
-        <>
-          <Pasta caminho={projeto.folder} />
-          <small>Só para olhar: o que você mudar aqui se perde no ajuste.</small>
-        </>
-      )}
-      {a.plan && (
-        <ul>
-          {a.plan.tasks.map((t) => (
-            <li key={t.key}>
-              <b>{equipe[t.agent].nome}:</b> {t.title}
-              <small>{t.acceptance.join('. ')}</small>
-            </li>
-          ))}
-        </ul>
-      )}
-      {a.gate !== 'ajuda' && (
-        <button
-          className="sim"
-          disabled={ocupado}
-          onClick={() => decidir({ decision: 'aprovado' })}
-        >
-          {a.gate === 'plano' ? 'Aprovar o plano' : 'Aprovar o merge'}
-        </button>
-      )}
-      <form
-        onSubmit={(e) => {
-          e.preventDefault();
-          const feedback = texto.trim();
-          if (feedback)
-            void decidir({
-              decision: 'ajustar',
-              feedback,
-              ...(a.gate === 'merge' ? { agent: quem } : {}),
-            });
-        }}
-      >
-        {a.gate === 'merge' && projeto.engine === 'fake' && (
-          <select
-            id="quem"
-            aria-label="Quem faz o ajuste"
-            value={quem}
-            onChange={(e) =>
-              setQuem(e.target.value === 'dev2' ? 'dev2' : 'dev1')
-            }
-          >
-            <option value="dev1">{equipe.dev1.nome} faz o ajuste</option>
-            <option value="dev2">{equipe.dev2.nome} faz o ajuste</option>
-          </select>
-        )}
-        <input
-          id="ajuste"
-          value={texto}
-          maxLength={1000}
-          autoComplete="off"
-          aria-label={a.gate === 'ajuda' ? 'O que a equipe deve fazer' : 'O que você quer mudar'}
-          placeholder={a.gate === 'ajuda' ? 'O que fazer?' : 'O que mudar?'}
-          onChange={(e) => setTexto(e.target.value)}
-        />
-        <button disabled={ocupado || !texto.trim()}>
-          {a.gate === 'ajuda' ? 'Tentar de novo' : 'Pedir ajuste'}
-        </button>
-      </form>
-    </section>
   );
 }
 

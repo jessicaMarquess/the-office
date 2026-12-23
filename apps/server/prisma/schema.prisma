@@ -15,6 +15,11 @@ model Project {
   paused         Boolean    @default(false)
   engine         String     @default("fake")
   folder         String?
+  /// projeto que já existia: nome na lista, commit de partida, branch da entrega e arquivos sem commit que ficaram de fora
+  repo           String?
+  base           String?
+  branch         String?
+  skipped        Int        @default(0)
   idempotencyKey String?    @unique
   createdAt      DateTime   @default(now())
   events         Event[]

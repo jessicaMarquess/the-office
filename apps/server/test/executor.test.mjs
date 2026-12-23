@@ -29,7 +29,7 @@ test('execução sem sinal é interrompida antes de ser reassumida', async () =>
   const exec = new ExecutorService(prisma, orq, { fake: { plano: lento } });
   exec.onApplicationBootstrap();
   try {
-    const { id } = await orq.create('x');
+    const { id } = await orq.create({ prompt: 'x' });
     await wait(120);
     await db.rows(`UPDATE "Run" SET "heartbeatAt" = now() - interval '10 minutes'`);
     for (let i = 0; i < 60 && !(await orq.get(id)).approval; i++) await wait(50);

@@ -7,7 +7,7 @@ type Input = {
   system: string;
   prompt: string;
   schema: Record<string, unknown>;
-  tools: 'nenhuma' | 'arquivos';
+  tools: 'nenhuma' | 'leitura' | 'arquivos';
   /** Expressões regulares dos arquivos que pode alterar. */
   writable: string[];
   model: string;
@@ -20,7 +20,12 @@ const input = JSON.parse(await text(process.stdin)) as Input;
 // Se o servidor sumir, o agente não fica gastando sozinho.
 setTimeout(() => process.exit(3), Number(process.env.TEMPO_LIMITE_MS ?? 600_000)).unref();
 
-const tools = input.tools === 'arquivos' ? ['Read', 'Write', 'Edit', 'Glob', 'Grep'] : [];
+const TOOLS: Record<Input['tools'], string[]> = {
+  nenhuma: [],
+  leitura: ['Read', 'Glob', 'Grep'],
+  arquivos: ['Read', 'Write', 'Edit', 'Glob', 'Grep'],
+};
+const tools = TOOLS[input.tools];
 const writable = input.writable.map((source) => new RegExp(source));
 
 function target(args: unknown): string | undefined {

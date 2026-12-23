@@ -37,7 +37,17 @@ Os testes criam e apagam um banco próprio e sempre usam o modo simulado.
 2. Rode `pnpm agentes:ligar`. Repita sempre que trocar a chave ou o código em `apps/agent-claude`.
 3. Copie `apps/server/.env.example` para `apps/server/.env`, coloque `ENGINE=claude` e reinicie o app.
 
-Cada projeto vira uma pasta em `../jesgas-entregas`. A subpasta `.trabalho` é só para olhar: ela é refeita a cada ajuste.
+Cada projeto novo vira uma pasta em `../jesgas-entregas`. A subpasta `.trabalho` é só para olhar: ela é refeita a cada ajuste.
+
+### Em um projeto que já existe
+
+Com `ENGINE=claude`, escolha o projeto na lista ao fazer o pedido. Aparecem os repositórios Git que estão ao lado da pasta do escritório e os que a equipe já entregou.
+
+- A equipe trabalha em uma cópia do último commit. Mudanças sem commit ficam de fora.
+- Aprovar cria a branch `escritorio/<nome>` no projeto original. A branch aberta e os seus arquivos não mudam: você junta quando quiser.
+- Links, submódulos e arquivos com cara de segredo (`.env`, `*.pem`, `*.key`) não aparecem para os agentes. Um segredo escrito em um arquivo comum aparece.
+- O código lido vai para a API da Anthropic. Em projeto de empresa ou de cliente, peça autorização antes.
+- Ninguém compila nem testa o projeto ainda. Confira antes de juntar.
 
 ## Arquitetura
 
@@ -210,7 +220,8 @@ O diagrama mostra os campos principais. O modelo completo está em `apps/server/
 
 | Rota | Uso |
 |---|---|
-| `POST /projects` | Cria o projeto. Aceita `Idempotency-Key`. Só um projeto ativo por vez |
+| `GET /repos` | Projetos existentes que podem ser escolhidos |
+| `POST /projects` | Cria o projeto, novo ou em um existente (`repo`). Aceita `Idempotency-Key`. Só um projeto ativo por vez |
 | `GET /projects/:id` | Estado atual, aprovação pendente, pasta e gasto |
 | `GET /projects/:id/events` | Eventos ao vivo por SSE |
 | `POST /projects/:id/pause` e `/resume` | Para de iniciar novas etapas, ou volta |
@@ -250,6 +261,7 @@ Em `apps/server/.env`, tudo opcional:
 | `RUN_BUDGET_USD` | `0.75` | Limite por etapa |
 | `RUN_TIMEOUT_MS` | `600000` | Tempo máximo de uma etapa |
 | `MAX_TRIES` | `3` | Voltas de correção antes de pedir ajuda |
+| `PROJETOS_DIR` | a pasta que contém o escritório | Onde procurar projetos existentes |
 | `ENTREGAS_DIR` | `../jesgas-entregas` | Onde ficam os projetos. Use um caminho completo, fora deste repositório |
 
 ## Decisões
@@ -279,7 +291,9 @@ As regras para os agentes estão em `AGENTS.md`, e a divisão, em `docs/plano.md
 - [x] Contrato, servidor, stream e cena ao vivo
 - [x] Orquestrador e aprovações
 - [x] Neuza e Creusa com Claude, em container isolado
-- [ ] Primeiro projeto completo com a API real
+- [x] Primeiro projeto completo com a API real
+- [x] Trabalhar em projetos que já existem
 - [ ] Testes de verdade com o Waldisney
 - [ ] Genivaldo com Codex
 - [ ] Revisão e design de verdade, com Zuleide e Adalberto
+- [ ] Anexar imagens e textos ao pedido

@@ -1,12 +1,17 @@
 import type { Engine, AgentId, NewEvent, RunKind } from '@office/contracts';
 
+/** Nome na lista, commit de partida e a branch que a entrega vai criar. */
+export type Repo = { name: string; base: string; branch: string };
+
 export type RunInput = {
   runId: string;
   projectId: string;
   kind: RunKind;
   engine: Engine;
-  /** Pasta do projeto; existe depois do plano aprovado, só com IA. */
+  /** Pasta do projeto, só com IA. Em projeto novo, existe depois do plano aprovado. */
   folder: string | null;
+  /** Projeto que já existia. */
+  repo: Repo | null;
   /** Quanto esta execução pode gastar. Zero quando não usa IA. */
   budgetUsd: number;
   agent: AgentId;

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type RefObject } from 'react';
 import {
   OfficeEvent,
   Project,
+  Repos,
   type Decision,
 } from '../../../../packages/contracts/src';
 import type { montar } from './scene';
@@ -9,11 +10,21 @@ import type { montar } from './scene';
 const api = process.env.NEXT_PUBLIC_API_URL ?? 'http://127.0.0.1:4000';
 type Cena = ReturnType<typeof montar>;
 type Acoes = {
-  enviar(prompt: string): Promise<boolean>;
+  enviar(prompt: string, repo?: string): Promise<boolean>;
   decidir(decisao: Decision): Promise<boolean>;
   mudar(acao: 'pause' | 'resume' | 'cancel'): Promise<boolean>;
 };
 const nada = async () => false;
+
+/** Projetos que já existem. Vazia no modo simulado; `null` quando não deu para saber. */
+export async function buscarRepos(): Promise<string[] | null> {
+  try {
+    const resposta = await fetch(api + '/repos');
+    return resposta.ok ? Repos.parse(await resposta.json()) : null;
+  } catch {
+    return null;
+  }
+}
 const AO_VIVO = {
   fake: 'Ao vivo. As etapas e aprovações são reais, mas o trabalho ainda é de mentira: nenhuma IA está rodando.',
   claude:
@@ -129,10 +140,10 @@ export function useOfficeEvents(cena: RefObject<Cena | null>) {
     }
 
     acoes.current = {
-      enviar: (prompt) =>
+      enviar: (prompt, repo) =>
         tentar(async () => {
           try {
-            const p = await pedir('/projects', { prompt }, crypto.randomUUID());
+            const p = await pedir('/projects', { prompt, repo }, crypto.randomUUID());
             cena.current?.novo(prompt);
             lembrar(p.id);
             return p;
