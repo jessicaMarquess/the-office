@@ -40,11 +40,37 @@ function webp(b: Buffer) {
   }
 }
 
+function doctypeEnd(text: string, start: number) {
+  let depth = 0;
+  for (let i = start; i < text.length; i++) {
+    const char = text[i];
+    let closing: string;
+    if (char === '"' || char === "'") closing = char;
+    else if (text.startsWith('<!--', i)) closing = '-->';
+    else if (text.startsWith('<?', i)) closing = '?>';
+    else {
+      if (char === '[') depth++;
+      if (char === ']' && depth > 0) depth--;
+      if (char === '>' && depth === 0) return i + 1;
+      continue;
+    }
+    const end = text.indexOf(closing, i + (closing === '-->' ? 4 : closing.length));
+    if (end === -1) return -1;
+    i = end + closing.length - 1;
+  }
+  return -1;
+}
+
 function isSvg(text: string) {
   // Avança pelo prólogo XML sem confundir exemplos no corpo do Markdown com a raiz.
-  const prefix = /\s+|<\?[\s\S]*?\?>|<!--[\s\S]*?-->|<!DOCTYPE\s+(?:"[^"]*"|'[^']*'|\[[\s\S]*?\]|[^>"'\[])*>/iy;
+  const prefix = /\s+|<\?[\s\S]*?\?>|<!--[\s\S]*?-->|(<!DOCTYPE\s)/iy;
   let start = 0;
-  while (prefix.test(text)) start = prefix.lastIndex;
+  let match;
+  while ((match = prefix.exec(text))) {
+    start = match[1] ? doctypeEnd(text, prefix.lastIndex) : prefix.lastIndex;
+    if (start === -1) return false;
+    prefix.lastIndex = start;
+  }
   return /^<(?:[\w.-]+:)?svg(?=[\s/>])/i.test(text.slice(start));
 }
 
