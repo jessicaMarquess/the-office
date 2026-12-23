@@ -1,5 +1,5 @@
 import { FOLGA, R, W, H, MESA, Y } from './palette';
-import { criaPredio, jogos, nuvem, pintaCeu, natal } from './building';
+import { criaPredio, jogos, letreiro, nuvem, pintaCeu, natal } from './building';
 import { ids, sprites } from './characters';
 import { movimento, type Pessoa } from './movement';
 import { cachorros } from './dogs';
@@ -236,6 +236,7 @@ export function montar(
       );
     }
     g.globalAlpha = 1;
+    letreiro(g, t, calmo);
     natal(g, t, calmo);
     const folga = (i: AgentId) => A[i].estado === 'cafe' && !A[i].rota.length;
     jogos(g, t, calmo, folga('dev1'), folga('dev2'));

@@ -538,3 +538,35 @@ export function jogos(
   const neon = calmo || Math.sin(t * 2) > -0.8 ? '#ff5a9c' : '#a04a78';
   for (const [x, y, w, h] of PLAY) R(g, x, y, w, h, neon);
 }
+const JESGA = [
+  ['00111', '00010', '00010', '00010', '00010', '10010', '01100'],
+  ['11111', '10000', '10000', '11110', '10000', '10000', '11111'],
+  ['01111', '10000', '10000', '01110', '00001', '00001', '11110'],
+  ['01110', '10001', '10000', '10111', '10001', '10001', '01110'],
+  ['01110', '10001', '10001', '11111', '10001', '10001', '10001'],
+];
+export function letreiro(g: Ctx, t: number, calmo: boolean) {
+  // letreiro de neon no telhado; de vez em quando uma letra falha
+  R(g, 212, 36, 2, 8, '#5b4456');
+  R(g, 266, 36, 2, 8, '#5b4456');
+  g.fillStyle = 'rgba(255,90,156,.2)';
+  g.fillRect(200, 10, 80, 29);
+  R(g, 203, 13, 74, 23, '#7a5563');
+  R(g, 204, 14, 72, 21, '#2b1a35');
+  for (let i = 0; i < 17; i++) {
+    const k = calmo || (i + Math.floor(t * 4)) % 3 ? '#ffd23f' : '#8d6a4a';
+    R(g, 206 + i * 4.2, 15, 1, 1, k);
+    R(g, 206 + i * 4.2, 33, 1, 1, k);
+  }
+  JESGA.forEach((letra, n) => {
+    const falha = !calmo && Math.floor(t / 5) % 5 === n && t % 5 < 0.7;
+    const k = falha && Math.sin(t * 40) > 0 ? '#7d3a5e' : '#ff5a9c';
+    letra.forEach((linha, y) =>
+      [...linha].forEach((p, x) => {
+        if (p !== '1') return;
+        R(g, 211 + n * 12 + x * 2, 17 + y * 2, 2, 2, k);
+        if (k === '#ff5a9c') R(g, 211 + n * 12 + x * 2, 17 + y * 2, 1, 1, '#ffd0e2');
+      }),
+    );
+  });
+}
