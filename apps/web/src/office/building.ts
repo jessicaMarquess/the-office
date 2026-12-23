@@ -151,8 +151,8 @@ export function criaPredio() {
       272,
       184,
       1,
-      ['#cfe4ff', '#b4d2fa', '#7ba6e0'],
-      ['#b78060', '#c98f6c'],
+      ['#d9d0ff', '#b9b4f5', '#7f86dc'],
+      ['#5b5a9a', '#6c6bb0'],
     );
     sala(24, 184, 0, ['#ffd7b3', '#ffc596', '#e58a5c'], ['#fff1dc', '#e5604d']);
     sala(
@@ -251,30 +251,68 @@ export function criaPredio() {
     R(c, 394, 64, 48, 28, '#fffaf0');
     R(c, 409, 66, 1, 24, '#d8c4b6');
     R(c, 425, 66, 1, 24, '#d8c4b6');
-    // DEV 1
-    lampada(c, 104, 122);
-    mesa(c, 104, 184);
-    janela(c, 34, 134, 34, 26);
-    estante(c, 176, 184, 26, 40);
-    planta(c, 148, 184);
-    quadro(c, 146, 130, 22, 16, ['#4a4f7a', '#7ff0c4', '#f0b93a']);
-    R(c, 180, 138, 16, 6, '#e5604d');
-    R(c, 182, 135, 12, 3, '#ff9a80');
-    // pufe
-    bola(c, 48, 178, 8, '#f0b93a');
-    R(c, 38, 180, 21, 4, '#cf9328');
-    // DEV 2
-    lampada(c, 348, 122);
-    mesa(c, 348, 184);
-    janela(c, 408, 134, 34, 26);
-    estante(c, 278, 184, 24, 52);
-    R(c, 424, 162, 24, 22, '#5b4456');
-    R(c, 426, 164, 20, 8, '#8d7a8a');
-    R(c, 426, 174, 20, 8, '#8d7a8a');
-    R(c, 434, 167, 4, 1, '#fff');
-    R(c, 434, 177, 4, 1, '#fff');
-    planta(c, 436, 162);
-    quadro(c, 308, 130, 18, 18, ['#ffe9a8', '#4d86d6', '#e5604d']);
+    // DEVS, sala conjunta
+    lampada(c, 64, 122);
+    lampada(c, 150, 122);
+    mesa(c, 64, 184);
+    mesa(c, 150, 184);
+    janela(c, 108, 130, 24, 24);
+    planta(c, 200, 184);
+    quadro(c, 28, 128, 20, 16, ['#4a4f7a', '#7ff0c4', '#f0b93a']);
+    quadro(c, 190, 130, 15, 18, ['#ffe9a8', '#4d86d6', '#e5604d']);
+    for (const [x, k] of [
+      [40, '#7ff0c4'],
+      [122, '#5ad1ff'],
+      [126, '#e5604d'],
+    ] as const) {
+      // latinhas na mesa
+      R(c, x, 161, 3, 6, k);
+      R(c, x, 161, 3, 1, '#fff');
+    }
+    R(c, 102, 156, 10, 28, '#8a5638');
+    for (const y of [158, 167, 176]) {
+      R(c, 103, y, 8, 7, '#5e3a30');
+      R(c, 104, y + 2, 2, 5, '#e5604d');
+      R(c, 106, y + 1, 2, 6, '#f0b93a');
+      R(c, 109, y + 2, 1, 5, '#5ad1ff');
+    }
+    // JOGOS E ENERGÉTICO
+    lampada(c, 404, 122);
+    R(c, 326, 180, 78, 4, '#e86f9a');
+    R(c, 328, 181, 74, 1, '#ffb3cf');
+    // fliperama
+    R(c, 308, 140, 20, 44, '#3a2f6b');
+    R(c, 308, 140, 20, 3, '#ff5a9c');
+    R(c, 305, 148, 4, 14, '#241c47');
+    R(c, 302, 163, 8, 3, '#ff5a9c');
+    R(c, 304, 161, 1, 2, '#fff');
+    R(c, 303, 160, 2, 2, '#ffd23f');
+    R(c, 313, 146, 11, 30, '#5a49a6');
+    R(c, 316, 152, 5, 5, '#ffd23f');
+    R(c, 315, 164, 7, 2, '#7ff0c4');
+    R(c, 308, 181, 20, 3, '#241c47');
+    // TV, videogame e pufe livre
+    R(c, 337, 129, 44, 27, '#241c47');
+    R(c, 352, 156, 14, 2, '#241c47');
+    R(c, 344, 160, 30, 3, '#8a5638');
+    R(c, 348, 157, 9, 3, '#fff');
+    R(c, 366, 158, 4, 2, '#ff5a9c');
+    bola(c, 392, 177, 8, '#ffd23f');
+    R(c, 382, 178, 21, 5, '#e0a62e');
+    // geladeira de energético
+    R(c, 433, 138, 20, 46, '#1f6b46');
+    R(c, 433, 138, 20, 5, '#7ff0c4');
+    R(c, 435, 145, 16, 35, '#d5fbef');
+    for (let j = 0; j < 4; j++) {
+      R(c, 435, 152 + j * 9, 16, 1, '#8fcfb9');
+      for (let i = 0; i < 4; i++) {
+        const k = ['#2fc46b', '#5ad1ff', '#ff5a4d', '#ffd23f'][(i + j) % 4];
+        R(c, 436 + i * 4, 147 + j * 9, 2, 5, k);
+        R(c, 436 + i * 4, 147 + j * 9, 2, 1, '#fff');
+      }
+    }
+    R(c, 441, 139, 2, 3, '#1f6b46');
+    R(c, 443, 140, 2, 1, '#1f6b46');
     // CAFÉ
     lampada(c, 112, 190);
     lampada(c, 152, 190);
@@ -355,10 +393,12 @@ export function criaPredio() {
   }
   return predio;
 }
-export function pintaCeu(vw: number) {
-  const ceu = mk(vw, H);
+/** `vh` é a altura do canvas e `oy` quanto o mundo desce; o que sobra em cima vira céu. */
+export function pintaCeu(vw: number, vh: number, oy: number) {
+  const ceu = mk(vw, vh);
   const c = ceu.getContext('2d')!;
-  grad(c, 0, 0, vw, 216, ['#6cc8ee', '#9fe0f4', '#d9f5ef', '#fff0c9']);
+  grad(c, 0, 0, vw, 216 + Math.max(0, oy), ['#6cc8ee', '#9fe0f4', '#d9f5ef', '#fff0c9']);
+  c.translate(0, oy);
   let s = 7;
   const rnd = () => (s = (s * 73 + 41) % 997) / 997;
   for (let x = -10; x < vw; ) {
@@ -391,6 +431,7 @@ export function pintaCeu(vw: number) {
   R(c, 0, 256, vw, 1, '#b8a9b4');
   for (let x = 0; x < vw; x += 16) R(c, x, 252, 1, 4, '#c9bcc6');
   for (let x = 4; x < vw; x += 28) R(c, x, 264, 14, 2, '#f4ecc8');
+  R(c, 0, 272, vw, 4, '#8c8296');
   return ceu;
 }
 export const nuvem = (c: Ctx, x: number, y: number) => {
@@ -457,4 +498,43 @@ export function natal(g: Ctx, t: number, calmo: boolean) {
     R(g, X, 50 + d, 12, 1, '#1f6b46');
     R(g, X + 5, 51 + d, 2, 3, on(i) ? LUZ[i % 5] : '#8d6a4a');
   }
+}
+
+const PLAY = [
+  [283, 128, 1, 9],
+  [284, 128, 3, 1],
+  [286, 129, 1, 3],
+  [284, 132, 2, 1],
+  [289, 128, 1, 9],
+  [290, 136, 3, 1],
+  [295, 129, 1, 8],
+  [298, 129, 1, 8],
+  [296, 128, 2, 1],
+  [296, 132, 2, 1],
+  [301, 128, 1, 4],
+  [305, 128, 1, 4],
+  [302, 132, 3, 1],
+  [303, 133, 1, 4],
+];
+/** As telas só ligam quando tem alguém jogando. */
+export function jogos(
+  g: Ctx,
+  t: number,
+  calmo: boolean,
+  fliperama: boolean,
+  videogame: boolean,
+) {
+  R(g, 305, 149, 3, 12, fliperama ? LUZ[Math.floor(t * 6) % 5] : '#5a49a6');
+  if (fliperama) R(g, 306, 150 + (Math.floor(t * 9) % 10), 1, 1, '#fff');
+  R(g, 339, 131, 40, 23, videogame ? '#18345c' : '#3d3a55');
+  if (videogame) {
+    const x = 343 + Math.abs(((t * 22) % 60) - 30),
+      y = 134 + Math.abs(((t * 13) % 32) - 16);
+    R(g, 341, Math.min(147, y - 2), 2, 6, '#7ff0c4');
+    R(g, 375, Math.min(147, y - 3), 2, 6, '#ff8ac8');
+    R(g, x, y, 2, 2, '#fff');
+    for (let i = 132; i < 153; i += 4) R(g, 358, i, 1, 2, '#4d6a96');
+  }
+  const neon = calmo || Math.sin(t * 2) > -0.8 ? '#ff5a9c' : '#a04a78';
+  for (const [x, y, w, h] of PLAY) R(g, x, y, w, h, neon);
 }

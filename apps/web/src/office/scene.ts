@@ -1,5 +1,5 @@
-import { R, W, H, MESA, Y } from './palette';
-import { criaPredio, nuvem, pintaCeu, natal } from './building';
+import { FOLGA, R, W, H, MESA, Y } from './palette';
+import { criaPredio, jogos, nuvem, pintaCeu, natal } from './building';
 import { ids, sprites } from './characters';
 import { movimento, type Pessoa } from './movement';
 import { cachorros } from './dogs';
@@ -21,7 +21,7 @@ export const inicial: Painel = {
   sel: null,
   parado: false,
   vel: 1,
-  textos: ids.map(() => 'Tomando um café'),
+  textos: ids.map((id) => FOLGA[id][2]),
   log: [],
 };
 export function montar(
@@ -35,7 +35,7 @@ export function montar(
   const predio = criaPredio(),
     sprite = sprites(),
     { boneco, carimba } = sprite;
-  const g = cv.getContext('2d')!!;
+  const g = cv.getContext('2d')!;
   const { caes, pinscher, caramelo } = cachorros(g, sprite, calmo);
   let mundo = movimento(calmo),
     A = mundo.A;
@@ -80,23 +80,30 @@ export function montar(
   }
   let S = 1,
     VW = 480,
+    OY = 0,
     cam = 0,
     camIni = false,
     ceu: HTMLCanvasElement;
   function mede() {
-    const w = palco.clientWidth;
-    if (!w) return;
+    const w = palco.clientWidth,
+      h = palco.clientHeight;
+    if (!w || !h) return;
     S = Math.max(
       1,
-      Math.floor(Math.min((innerHeight * 0.62) / H, Math.max(w / W, 1.5)) * 2) /
-        2,
+      Math.floor(Math.min(h / H, Math.max(w / W, 1.5)) * 2) / 2,
     );
     VW = Math.ceil(w / S);
+    const VH = Math.max(H, Math.ceil(h / S));
+    OY = Math.min(VH, Math.floor(h / S)) - H;
+    palco.style.setProperty(
+      '--fala',
+      Math.max(14, Math.min(20, Math.round(S * 5.5))) + 'px',
+    );
     cv.width = VW;
-    cv.height = H;
+    cv.height = VH;
     cv.style.width = VW * S + 'px';
-    cv.style.height = H * S + 'px';
-    ceu = pintaCeu(VW);
+    cv.style.height = VH * S + 'px';
+    ceu = pintaCeu(VW, VH, OY);
   }
   const ro = new ResizeObserver(mede);
   ro.observe(palco);
@@ -195,7 +202,7 @@ export function montar(
     ])
       nuvem(g, Math.round(((i * 210 + t * (2 + (i % 2))) % (VW + 80)) - 50), y);
     g.save();
-    g.translate(-cx, 0);
+    g.translate(-cx, OY);
     g.drawImage(predio, 0, 0);
     // recados do kanban
     for (let i = 0; i < notas; i++)
@@ -230,6 +237,8 @@ export function montar(
     }
     g.globalAlpha = 1;
     natal(g, t, calmo);
+    const folga = (i: AgentId) => A[i].estado === 'cafe' && !A[i].rota.length;
+    jogos(g, t, calmo, folga('dev1'), folga('dev2'));
     pinscher(t);
     ids.forEach((i) => tela(A[i]));
     caramelo(t);
@@ -245,6 +254,10 @@ export function montar(
       if (anda) pose = 'anda';
       else if (a.estado === 'cafe') {
         pose = 'cafe';
+        if (a.id === 'dev1') pose = 'fala'; // mãos no fliperama
+        if (a.id === 'dev2') pose = 'pufe';
+        if (a.id === 'qa') pose = 'energetico';
+        if (a.f === 1) fl = false;
       } else if (a.estado === 'festa') {
         pose = 'festa';
         if (!calmo) y -= Math.abs(Math.sin(a.t * 7)) * 5;
@@ -269,7 +282,7 @@ export function montar(
     g.restore();
 
     for (const [k, [x, y, n]] of Object.entries(caes))
-      balao(k, A.rev.estado === 'festa' ? '' : n, (x - cx) * S, y * S - 8);
+      balao(k, A.rev.estado === 'festa' ? '' : n, (x - cx) * S, (y + OY) * S - 8);
     for (const i of ids) {
       const a = A[i],
         livre =
@@ -289,7 +302,7 @@ export function montar(
         i,
         texto,
         (a.x - cx) * S,
-        (a.y - (sent ? 48 : 40)) * S - 6,
+        (a.y + OY - (sent ? 48 : 40)) * S - 6,
         a.estado === 'aguardando',
       );
     }
@@ -325,7 +338,7 @@ export function montar(
   cv.onclick = (e: MouseEvent) => {
     const b = cv.getBoundingClientRect(),
       x = (e.clientX - b.left) / S + cam,
-      y = (e.clientY - b.top) / S;
+      y = (e.clientY - b.top) / S - OY;
     const a = ids.find(
       (i) => Math.abs(A[i].x - x) < 12 && y > A[i].y - 42 && y < A[i].y + 4,
     );

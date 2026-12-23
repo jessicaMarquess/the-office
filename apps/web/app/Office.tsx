@@ -90,7 +90,6 @@ export default function Office() {
             if (!prompt) return;
             enviar.current(prompt);
             e.currentTarget.reset();
-            canvas.current?.scrollIntoView();
           }}
         >
           <label className="px" htmlFor="projeto">
@@ -121,7 +120,7 @@ export default function Office() {
         </ol>
         <p id="nota">{aviso}</p>
         <div id="baixo">
-          <section>
+          <section id="equipe">
             <h2>Equipe</h2>
             <div id="time" ref={time}>
               {ids.map((id, i) => {
@@ -136,10 +135,12 @@ export default function Office() {
                     <canvas width={26} height={26} />
                     <div>
                       <b>
-                        {a.nome}, {a.tipo}
+                        {a.nome}
+                        <i>, {a.papel}</i>
                       </b>
                       <span>
-                        {a.papel} ({a.motor})
+                        {a.tipo[0].toUpperCase() + a.tipo.slice(1)}. Motor:{' '}
+                        {a.motor}
                       </span>
                       <em>{painel.textos[i]}</em>
                     </div>
@@ -148,7 +149,7 @@ export default function Office() {
               })}
             </div>
           </section>
-          <section>
+          <section id="diario">
             <h2>Diário do projeto</h2>
             <ol id="log" tabIndex={0} aria-label="Diário do projeto">
               {painel.log.map(({ nome, texto }, i) => (

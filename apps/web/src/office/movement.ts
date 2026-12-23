@@ -1,4 +1,4 @@
-import { CAFE, ESC, MESA, Y } from './palette';
+import { ESC, FESTA, FOLGA, MESA, Y } from './palette';
 import { ids, equipe, type Perfil } from './characters';
 import type {
   AgentId,
@@ -28,13 +28,13 @@ export function movimento(calmo: boolean) {
       {
         ...equipe[id],
         id,
-        x: CAFE[id],
-        f: 0,
-        y: Y[0],
-        dir: i % 2 ? -1 : 1,
+        x: FOLGA[id][0],
+        f: FOLGA[id][1],
+        y: Y[FOLGA[id][1]],
+        dir: 1,
         rota: [],
         estado: 'cafe',
-        texto: 'Tomando um café',
+        texto: FOLGA[id][2],
         fala: '',
         t: i,
         prog: 0,
@@ -70,7 +70,12 @@ export function movimento(calmo: boolean) {
     a.prog = 0;
     a.para = e.target;
     let d = MESA[a.id];
-    if (e.state === 'cafe' || e.state === 'festa') d = [CAFE[a.id], 0];
+    if (e.state === 'festa') d = [FESTA[a.id], 0];
+    if (e.state === 'cafe') {
+      const [x, f, fazendo] = FOLGA[a.id];
+      d = [x, f];
+      a.texto = fazendo;
+    }
     if (e.state === 'entregando' && e.target) {
       const [x, f] = MESA[e.target];
       d = [x + (a.id === 'dev1' || a.id === 'pm' ? -26 : 26), f];
