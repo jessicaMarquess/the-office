@@ -720,6 +720,13 @@ h2 {
   gap: 12px;
   align-items: center;
 }
+/* Fala longa rola aqui dentro, sempre mostrando o fim, sem empurrar os botões. */
+.ditado small {
+  display: flex;
+  flex-direction: column-reverse;
+  max-height: 72px;
+  overflow-y: auto;
+}
 small.ditado {
   display: block;
 }

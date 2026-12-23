@@ -311,7 +311,7 @@ As regras para os agentes estão em `AGENTS.md`, e a divisão, em `docs/plano.md
 - [x] Neuza e Creusa com Claude, em container isolado
 - [x] Primeiro projeto completo com a API real
 - [x] Trabalhar em projetos que já existem
-- [x] Pedido e aprovações em modal, com ditado por voz (falta a revisão do Codex)
+- [x] Pedido e aprovações em modal, com ditado por voz (falta testar com o microfone)
 - [ ] Testes de verdade com o Waldisney
 - [ ] Genivaldo com Codex
 - [ ] Revisão e design de verdade, com Zuleide e Adalberto
