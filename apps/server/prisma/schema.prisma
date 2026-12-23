@@ -86,6 +86,8 @@ model Approval {
   kind      String?
   decision  String?
   feedback  String?
+  /// no merge, quem ficou com o ajuste
+  agent     String?
   createdAt DateTime  @default(now())
   decidedAt DateTime?
   project   Project   @relation(fields: [projectId], references: [id], onDelete: Cascade)

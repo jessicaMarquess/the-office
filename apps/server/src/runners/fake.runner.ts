@@ -22,7 +22,7 @@ export class FakeRunner implements AgentRunner {
       case 'revisao':
         return pass
           ? { approved: true, issues: [] }
-          : { approved: false, issues: [{ file: 'src/api.ts', problem: 'Campo sem validação', fix: 'Validar o corpo do pedido' }] };
+          : { approved: false, issues: [{ file: 'src/api.ts', problem: process.env.FAKE_PROBLEM ?? 'Campo sem validação', fix: 'Validar o corpo do pedido' }] };
       default:
         return { summary: `${input.task.title}: pronto` };
     }

@@ -1,6 +1,6 @@
 import { BadRequestException, ConflictException, Inject, Injectable, NotFoundException } from '@nestjs/common';
 import {
-  type AgentId, AgentId as AgentIds, type Decision, type Gate, type NewEvent, Plan, type Project, type RunKind, RunOutput,
+  type AgentId, AgentId as AgentIds, type Decision, type Gate, type NewEvent, type Notice, Plan, type Project, type RunKind, RunOutput,
 } from '@office/contracts';
 import { Subject } from 'rxjs';
 import { config } from '../config.js';
@@ -10,7 +10,7 @@ import type { Approval, Prisma, Project as ProjectRow, Run, Task } from '../gene
 import type { RunInput } from '../runners/runner.js';
 
 type Tx = Prisma.TransactionClient;
-type Step = { tx: Tx; project: ProjectRow; say(event: NewEvent): Promise<void> };
+type Step = { tx: Tx; project: ProjectRow; say(event: NewEvent | Notice): Promise<void> };
 
 const ACTIVE = ['rodando', 'aguardando'];
 const MAX_FAILURES = 2;
@@ -80,9 +80,11 @@ export class OrchestratorService {
   }
 
   async setPaused(id: string, paused: boolean): Promise<Project> {
-    await this.step(id, async ({ tx, project }) => {
+    await this.step(id, async ({ tx, project, say }) => {
       if (!ACTIVE.includes(project.status)) throw new ConflictException('O projeto já terminou');
+      if (project.paused === paused) return;
       await tx.project.update({ where: { id }, data: { paused } });
+      await say({ notice: paused ? 'pausado' : 'retomado' });
     });
     return this.get(id);
   }
@@ -106,14 +108,15 @@ export class OrchestratorService {
     await this.step(found.projectId, async (s) => {
       const a = await s.tx.approval.findUniqueOrThrow({ where: { id: approvalId } });
       const feedback = input.decision === 'ajustar' ? input.feedback : null;
+      const agent = (a.gate === 'merge' && input.decision === 'ajustar' && input.agent) || null;
       if (a.decision) {
-        if (a.decision === input.decision && a.feedback === feedback) return; // clique repetido
+        if (a.decision === input.decision && a.feedback === feedback && a.agent === agent) return; // clique repetido
         throw new ConflictException('Esta decisão já foi tomada');
       }
       if (a.gate === 'ajuda' && input.decision === 'aprovado') throw new BadRequestException('Diga o que a equipe deve fazer');
       if (a.gate === 'merge' && input.decision === 'ajustar' && !input.agent) throw new BadRequestException('Escolha quem faz o ajuste');
 
-      await s.tx.approval.update({ where: { id: a.id }, data: { decision: input.decision, feedback, decidedAt: new Date() } });
+      await s.tx.approval.update({ where: { id: a.id }, data: { decision: input.decision, feedback, agent, decidedAt: new Date() } });
       if (!(await s.tx.approval.count({ where: { projectId: s.project.id, decision: null } })))
         await s.tx.project.update({ where: { id: s.project.id }, data: { status: 'rodando' } });
 
@@ -228,13 +231,17 @@ export class OrchestratorService {
     });
   }
 
-  /** Execuções sem sinal (servidor caiu) voltam para a fila com o mesmo id e a mesma sessão. */
-  async reclaim(): Promise<void> {
-    const { count } = await this.db.run.updateMany({
-      where: { status: 'executando', heartbeatAt: { lt: new Date(Date.now() - config.leaseMs) } },
-      data: { status: 'fila' },
-    });
-    if (count) this.wake.next();
+  /** Execuções que passaram do prazo sem dar sinal. */
+  expired(): Promise<Run[]> {
+    return this.db.run.findMany({ where: { status: 'executando', heartbeatAt: { lt: deadline() } } });
+  }
+
+  /** Volta para a fila com o mesmo id e a mesma sessão, se ainda estiver sem sinal depois de travar o projeto. */
+  async reclaim(run: Run): Promise<void> {
+    await this.step(run.projectId, async ({ tx }) => {
+      if (!(await this.owns(tx, run))) return;
+      await tx.run.updateMany({ where: { id: run.id, heartbeatAt: { lt: deadline() } }, data: { status: 'fila' } });
+    }, false);
   }
 
   /* ---------- o que vem depois de cada etapa ---------- */
@@ -331,13 +338,27 @@ export class OrchestratorService {
       const locked = await tx.$queryRaw<unknown[]>`SELECT 1 FROM "Project" WHERE id = ${projectId}::uuid FOR UPDATE`;
       if (!locked.length) throw new NotFoundException('Projeto não encontrado');
       const project = await tx.project.findUniqueOrThrow({ where: { id: projectId } });
-      return work({ tx, project, say: (event) => this.events.write(tx, projectId, event) });
+      return work({
+        tx,
+        project,
+        say: (event) =>
+        this.events.write(
+          tx,
+          projectId,
+          'notice' in event ? event : { ...event, text: clip(event.text, 300), speech: event.speech && clip(event.speech, 60) },
+        ),
+      });
     });
     this.events.notify(projectId);
     if (wake) this.wake.next();
     return result;
   }
 }
+
+const deadline = () => new Date(Date.now() - config.leaseMs);
+
+/** O balão e o diário são curtos; o texto inteiro fica na tarefa e na aprovação. */
+const clip = (text: string, max: number) => (text.length > max ? text.slice(0, max - 1) + '…' : text);
 
 function agentFor(task: Task, kind: RunKind): AgentId {
   if (kind === 'testes') return 'qa';

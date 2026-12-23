@@ -28,11 +28,14 @@ export const NewEvent = z
     path: ['target'],
   });
 
+/** Aviso do projeto inteiro, sem personagem. */
+export const Notice = z.object({ notice: z.enum(['pausado', 'retomado']) });
+
 export const OfficeEvent = z.object({
   seq: z.number().int().positive(),
   projectId: z.uuid(),
   at: z.iso.datetime(),
-  event: NewEvent,
+  event: z.union([Notice, NewEvent]),
 });
 
 export const CreateProject = z.object({ prompt: z.string().trim().min(1).max(2000) });
@@ -118,3 +121,4 @@ export type Plan = z.infer<typeof Plan>;
 export type PlanTask = z.infer<typeof PlanTask>;
 export type Approval = z.infer<typeof Approval>;
 export type Decision = z.infer<typeof Decision>;
+export type Notice = z.infer<typeof Notice>;

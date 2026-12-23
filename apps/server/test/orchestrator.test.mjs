@@ -121,3 +121,33 @@ test('cancelar interrompe na hora, pode repetir e libera um projeto novo', async
   assert.equal((await s.post(`/projects/${id}/resume`)).status, 409);
   assert.equal((await s.post('/projects', { prompt: 'outro' })).status, 201);
 });
+
+test('repetir o ajuste do merge trocando de dev dá 409', async () => {
+  s = await startServer(db.url, PORT);
+  const { id } = await s.create();
+  await aprovaPlano(id);
+  const a = (await s.until(id, gate('merge'))).approval;
+  const pedido = { decision: 'ajustar', feedback: 'botão maior', agent: 'dev1' };
+  assert.equal((await s.decide(a.id, pedido)).status, 200);
+  assert.equal((await s.decide(a.id, pedido)).status, 200);
+  assert.equal((await s.decide(a.id, { ...pedido, agent: 'dev2' })).status, 409);
+});
+
+test('problema de revisão com texto longo continua sendo reprovação, com o texto inteiro para a dev', async () => {
+  s = await startServer(db.url, PORT, { FAKE_SCRIPT: '{"revisao:api":[false]}', FAKE_PROBLEM: 'x'.repeat(500) });
+  const { id } = await s.create();
+  await aprovaPlano(id);
+  await s.until(id, gate('merge'), 'merge');
+  assert.equal(await conta(id, 'codigo', 'api'), 2);
+  const [t] = await db.rows('SELECT feedback FROM "Task" WHERE "projectId" = $1 AND key = \'api\'', [id]);
+  assert.ok(t.feedback.includes('x'.repeat(500)));
+});
+
+test('pausar e continuar avisam as outras abas, uma vez por mudança', async () => {
+  s = await startServer(db.url, PORT);
+  const { id } = await s.create();
+  await s.until(id, gate('plano'));
+  for (const acao of ['pause', 'pause', 'resume', 'resume']) await s.post(`/projects/${id}/${acao}`);
+  const avisos = await db.rows(`SELECT payload->>'notice' AS n FROM "Event" WHERE "projectId" = $1 AND payload ? 'notice' ORDER BY seq`, [id]);
+  assert.deepEqual(avisos.map((a) => a.n), ['pausado', 'retomado']);
+});

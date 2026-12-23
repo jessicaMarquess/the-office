@@ -56,6 +56,7 @@ CREATE TABLE "Approval" (
     "kind" TEXT,
     "decision" TEXT,
     "feedback" TEXT,
+    "agent" TEXT,
     "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
     "decidedAt" TIMESTAMP(3),
 

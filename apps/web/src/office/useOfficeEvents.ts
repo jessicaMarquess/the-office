@@ -85,6 +85,10 @@ export function useOfficeEvents(cena: RefObject<Cena | null>) {
         const e = resultado.data;
         if (e.projectId !== id || e.seq <= ultimo) return;
         ultimo = e.seq;
+        if ('notice' in e.event) {
+          void atualizar(id);
+          return;
+        }
         cena.current?.receber(e.event);
         if (e.event.status) void atualizar(id);
       });

@@ -42,7 +42,12 @@ export class ExecutorService implements OnApplicationBootstrap, OnModuleDestroy,
     try {
       while (this.again && !this.closing) {
         this.again = false;
-        await this.orchestrator.reclaim();
+        for (const run of await this.orchestrator.expired()) {
+          // Ainda roda aqui: manda parar. Ela só volta para a fila depois de terminar, para não rodar em dobro.
+          const local = this.running.get(run.id);
+          if (local) local.stop.abort();
+          else await this.orchestrator.reclaim(run);
+        }
         while (this.running.size < config.maxRuns && !this.closing) {
           const next = await this.orchestrator.claim();
           if (!next) break;
@@ -69,6 +74,7 @@ export class ExecutorService implements OnApplicationBootstrap, OnModuleDestroy,
         .then(({ count }) => count || stop.abort())
         .catch((err) => this.log.warn(err));
     }, config.leaseMs / 4);
+    stop.signal.addEventListener('abort', () => clearInterval(beat), { once: true });
     try {
       const output = await this.runners[run.kind as RunKind].run(input, {
         signal: stop.signal,

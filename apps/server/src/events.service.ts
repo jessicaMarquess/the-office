@@ -1,5 +1,5 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { NewEvent, type OfficeEvent } from '@office/contracts';
+import { type NewEvent, type Notice, OfficeEvent } from '@office/contracts';
 import { Observable, Subject, filter } from 'rxjs';
 import { Db } from './db.js';
 import type { Prisma } from './generated/client.js';
@@ -16,9 +16,9 @@ export class EventsService {
    * Grava o evento e, se vier, a etapa e a situação do projeto, dentro da transação de quem chamou.
    * Quem chama precisa ter travado o projeto (lockProject) e avisar com `notify` depois do commit.
    */
-  async write(tx: Prisma.TransactionClient, projectId: string, input: NewEvent): Promise<void> {
-    const event = NewEvent.parse(input);
-    if (event.stage || event.status)
+  async write(tx: Prisma.TransactionClient, projectId: string, input: NewEvent | Notice): Promise<void> {
+    const event = OfficeEvent.shape.event.parse(input);
+    if (!('notice' in event) && (event.stage || event.status))
       await tx.project.update({ where: { id: projectId }, data: { stage: event.stage, status: event.status } });
     await tx.event.create({ data: { projectId, payload: event } });
   }
@@ -72,5 +72,5 @@ export class EventsService {
 }
 
 function toOfficeEvent(row: { seq: bigint; projectId: string; at: Date; payload: unknown }): OfficeEvent {
-  return { seq: Number(row.seq), projectId: row.projectId, at: row.at.toISOString(), event: NewEvent.parse(row.payload) };
+  return { seq: Number(row.seq), projectId: row.projectId, at: row.at.toISOString(), event: OfficeEvent.shape.event.parse(row.payload) };
 }
