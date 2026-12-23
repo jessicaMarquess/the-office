@@ -7,7 +7,8 @@ type Input = {
   system: string;
   prompt: string;
   schema: Record<string, unknown>;
-  tools: 'nenhuma' | 'leitura' | 'arquivos';
+  references: string[];
+  tools: 'nenhuma' | 'referencias' | 'leitura' | 'arquivos';
   /** Expressões regulares dos arquivos que pode alterar. */
   writable: string[];
   model: string;
@@ -22,6 +23,7 @@ setTimeout(() => process.exit(3), Number(process.env.TEMPO_LIMITE_MS ?? 600_000)
 
 const TOOLS: Record<Input['tools'], string[]> = {
   nenhuma: [],
+  referencias: ['Read'],
   leitura: ['Read', 'Glob', 'Grep'],
   arquivos: ['Read', 'Write', 'Edit', 'Glob', 'Grep'],
 };
@@ -37,10 +39,14 @@ function target(args: unknown): string | undefined {
 /** Barra na hora o que o servidor recusaria depois, para não gastar à toa. */
 const guard: HookCallback = async (event) => {
   if (event.hook_event_name !== 'PreToolUse') return {};
+  // O SDK também usa uma ferramenta interna para devolver o plano JSON.
+  if (event.tool_name === 'StructuredOutput') return {};
   const file = target(event.tool_input);
   const writes = event.tool_name === 'Write' || event.tool_name === 'Edit';
   const inside = file === undefined || !(file === '..' || file.startsWith('../'));
-  const ok = inside && (!writes || (file !== undefined && !/(^|\/)\.git(\/|$)/i.test(file) && writable.some((r) => r.test(file))));
+  const reference = event.tool_name === 'Read' && input.references.some((name) => file === `../referencias/${name}`);
+  const canWrite = file !== undefined && !/(^|\/)\.git(\/|$)/i.test(file) && writable.some((r) => r.test(file));
+  const ok = reference || (input.tools !== 'referencias' && inside && (!writes || canWrite));
   if (ok) return {};
   return {
     hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: 'Fora dos arquivos permitidos nesta tarefa' },
@@ -53,6 +59,7 @@ try {
     prompt: input.prompt,
     options: {
       cwd: ROOT,
+      additionalDirectories: input.references.length ? ['/referencias'] : [],
       model: input.model,
       systemPrompt: input.system,
       tools,

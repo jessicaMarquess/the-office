@@ -22,6 +22,7 @@ model Project {
   skipped        Int        @default(0)
   idempotencyKey String?    @unique
   createdAt      DateTime   @default(now())
+  attachments    Attachment[]
   events         Event[]
   tasks          Task[]
   runs           Run[]
@@ -103,4 +104,14 @@ model Approval {
   project   Project   @relation(fields: [projectId], references: [id], onDelete: Cascade)
 
   @@index([projectId, decision])
+}
+
+model Attachment {
+  projectId String  @db.Uuid
+  position  Int
+  extension String
+  content   Bytes
+  project   Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@id([projectId, position])
 }

@@ -97,6 +97,9 @@ export default function Chamado({
 
         <div className="corpo" tabIndex={0} role="group" aria-label="Detalhes">
           <p className="resumo">{a.summary}</p>
+          {a.plan?.attachmentNotes?.map((note, i) => (
+            <p className="resumo" key={i}><strong>Anexo {i + 1}</strong> — {note}</p>
+          ))}
           {a.plan?.tasks.map((t, i) => (
             <article key={t.key}>
               <h3>

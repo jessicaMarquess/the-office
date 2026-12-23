@@ -1,10 +1,29 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
 import { buscarRepos } from '../src/office/useOfficeEvents';
+import { MAX_ATTACHMENTS, MAX_IMAGE, MAX_TEXT, type Attachment } from '../../../packages/contracts/src';
 import Ditado, { juntar } from './Ditado';
 import { Retrato } from './partes';
 
 const MAXIMO = 2000; // o mesmo limite do contrato
+
+type Anexo = Attachment & { miniatura?: string; trecho?: string };
+
+async function lerArquivo(file: File): Promise<Anexo> {
+  const name = file.name;
+  if (!file.size || file.size > MAX_IMAGE) throw new Error(`${name} está vazio ou passa de 5 MB.`);
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  const tipo = bytes[0] === 137 ? 'png' : bytes[0] === 255 ? 'jpeg' :
+    new TextDecoder().decode(bytes.slice(8, 12)) === 'WEBP' ? 'webp' : null;
+  if (!tipo && (!/\.(md|txt)$/i.test(name) || file.size > MAX_TEXT))
+    throw new Error(`${name} precisa ser imagem ou texto .md ou .txt de até 100 KB.`);
+  let dados = '';
+  for (let i = 0; i < bytes.length; i += 32768)
+    dados += String.fromCharCode(...bytes.subarray(i, i + 32768));
+  const base64 = btoa(dados);
+  if (tipo) return { name, base64, miniatura: `data:image/${tipo};base64,${base64}` };
+  return { name, base64, trecho: new TextDecoder().decode(bytes.slice(0, 120)) };
+}
 
 /** O pedido nasce aqui: projeto do zero ou mudança em um que já existe. */
 export default function NovoPedido({
@@ -14,7 +33,7 @@ export default function NovoPedido({
 }: {
   aviso: string;
   ocupado: boolean;
-  enviar: (prompt: string, repo?: string) => Promise<boolean>;
+  enviar: (prompt: string, repo?: string, attachments?: Attachment[]) => Promise<boolean>;
 }) {
   const janela = useRef<HTMLDialogElement>(null);
   const [aberto, setAberto] = useState(false);
@@ -22,6 +41,27 @@ export default function NovoPedido({
   const [existente, setExistente] = useState(false);
   const [repo, setRepo] = useState('');
   const [texto, setTexto] = useState('');
+  const seletor = useRef<HTMLInputElement>(null);
+  const [anexos, setAnexos] = useState<Anexo[]>([]);
+  const [lendo, setLendo] = useState(false);
+  const [erroAnexo, setErroAnexo] = useState('');
+  async function anexar(files: FileList) {
+    if (lendo || ocupado || !files.length) return;
+    if (anexos.length + files.length > MAX_ATTACHMENTS) {
+      setErroAnexo('O pedido aceita até 5 anexos.');
+      return;
+    }
+    setLendo(true);
+    setErroAnexo('');
+    try {
+      const novos = await Promise.all(Array.from(files, lerArquivo));
+      setAnexos((atuais) => [...atuais, ...novos]);
+    } catch (err) {
+      setErroAnexo(err instanceof Error ? err.message : 'Não consegui ler o arquivo.');
+    } finally {
+      setLendo(false);
+    }
+  }
   const [ouvindo, setOuvindo] = useState(false);
   const [falhou, setFalhou] = useState(false);
   useEffect(() => {
@@ -52,13 +92,23 @@ export default function NovoPedido({
           setAberto(true);
         }}
       >
-        {pedido ? 'Continuar o pedido' : 'Novo projeto'}
+        {pedido || anexos.length ? 'Continuar o pedido' : 'Novo projeto'}
       </button>
       <dialog
         id="pedido"
         className="modal"
         ref={janela}
         aria-labelledby="pedido-titulo"
+        onDragOver={(e) => e.preventDefault()}
+        onDrop={(e) => {
+          e.preventDefault();
+          void anexar(e.dataTransfer.files);
+        }}
+        onPaste={(e) => {
+          if (!e.clipboardData.files.length || e.clipboardData.getData('text/plain').trim()) return;
+          e.preventDefault();
+          void anexar(e.clipboardData.files);
+        }}
         onClose={() => setAberto(false)}
       >
         <header>
@@ -75,7 +125,8 @@ export default function NovoPedido({
           onSubmit={async (e) => {
             e.preventDefault();
             setFalhou(false);
-            if (!(await enviar(pedido, existente ? repo : undefined)))
+            const arquivos = anexos.map(({ name, base64 }) => ({ name, base64 }));
+            if (!(await enviar(pedido, existente ? repo : undefined, arquivos)))
               setFalhou(true);
           }}
         >
@@ -145,7 +196,7 @@ export default function NovoPedido({
               <textarea
                 id="projeto"
                 autoFocus
-                rows={6}
+                rows={4}
                 value={texto}
                 placeholder={
                   existente
@@ -158,6 +209,33 @@ export default function NovoPedido({
                 }}
               />
             </div>
+            <section className="anexos" aria-label="Referências">
+              <input hidden multiple type="file" ref={seletor} accept=".png,.jpg,.jpeg,.webp,.txt,.md"
+                onChange={(e) => {
+                  if (e.target.files) void anexar(e.target.files);
+                  e.target.value = '';
+                }}
+              />
+              <button type="button" disabled={lendo || ocupado || anexos.length >= MAX_ATTACHMENTS}
+                onClick={() => seletor.current?.click()}>
+                {lendo ? 'Lendo…' : `Anexar (${anexos.length}/5)`}
+              </button>
+              <small>Arraste ou cole com Ctrl+V. PNG, JPEG ou WebP até 5 MB e 8000 px por lado. TXT ou MD até 100 KB. Board grande? Envie uma imagem por área. Os anexos vão para a API da Anthropic.</small>
+              {anexos.map(({ name, miniatura, trecho }, i) => (
+                <div key={i}>
+                  {miniatura ? <img src={miniatura} alt="" /> : <b>TXT</b>}
+                  <span title={name}>{i + 1}. {name}{trecho && <small>{trecho}</small>}</span>
+                  <button type="button" disabled={ocupado} aria-label={`Remover ${name}`}
+                    onClick={() => {
+                      setAnexos((lista) => lista.filter((_, j) => i !== j));
+                      setErroAnexo('');
+                    }}>Remover</button>
+                </div>
+              ))}
+              {erroAnexo && <small role="alert">{erroAnexo}</small>}
+              {!anexos.length && /(?:https?:\/\/|www\.|whimsical\.com\/)/i.test(pedido) &&
+                <small role="status">A equipe não abre links. Anexe uma imagem ou o texto da referência.</small>}
+            </section>
           </div>
           <footer>
             {falhou && <p role="alert">Não deu certo. {aviso}</p>}
@@ -174,6 +252,7 @@ export default function NovoPedido({
             <button
               className="sim"
               disabled={
+                lendo ||
                 ocupado ||
                 ouvindo ||
                 !pedido ||

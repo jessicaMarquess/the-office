@@ -3,6 +3,7 @@ import {
   OfficeEvent,
   Project,
   Repos,
+  type Attachment,
   type Decision,
 } from '../../../../packages/contracts/src';
 import type { montar } from './scene';
@@ -10,7 +11,7 @@ import type { montar } from './scene';
 const api = process.env.NEXT_PUBLIC_API_URL ?? 'http://127.0.0.1:4000';
 type Cena = ReturnType<typeof montar>;
 type Acoes = {
-  enviar(prompt: string, repo?: string): Promise<boolean>;
+  enviar(prompt: string, repo?: string, attachments?: Attachment[]): Promise<boolean>;
   decidir(decisao: Decision): Promise<boolean>;
   mudar(acao: 'pause' | 'resume' | 'cancel'): Promise<boolean>;
 };
@@ -140,10 +141,10 @@ export function useOfficeEvents(cena: RefObject<Cena | null>) {
     }
 
     acoes.current = {
-      enviar: (prompt, repo) =>
+      enviar: (prompt, repo, attachments) =>
         tentar(async () => {
           try {
-            const p = await pedir('/projects', { prompt, repo }, crypto.randomUUID());
+            const p = await pedir('/projects', { prompt, repo, attachments }, crypto.randomUUID());
             cena.current?.novo(prompt);
             lembrar(p.id);
             return p;

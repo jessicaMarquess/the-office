@@ -1,3 +1,4 @@
+import { decodeAttachment } from '../attachments.js';
 import { BadRequestException, ConflictException, Inject, Injectable, NotFoundException } from '@nestjs/common';
 import {
   type AgentId, AgentId as AgentIds, Changes, type CreateProject, type Decision, DeliveryOutput, type Gate, type NewEvent, type Notice, Plan, type Project, type RunKind, RunOutput,
@@ -39,8 +40,9 @@ export class OrchestratorService {
 
   /* ---------- pedidos da Jessica ---------- */
 
-  async create({ prompt, repo }: CreateProject, idempotencyKey?: string): Promise<Project> {
+  async create({ prompt, repo, attachments = [] }: CreateProject, idempotencyKey?: string): Promise<Project> {
     if (repo && config.engine !== 'claude') throw new BadRequestException('Projeto existente só com ENGINE=claude');
+    const files = attachments.map(decodeAttachment);
     const source = repo ? await openRepo(repo) : {};
     const id = await this.db.$transaction(async (tx) => {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(${CREATE_LOCK})`;
@@ -51,6 +53,7 @@ export class OrchestratorService {
       const active = await tx.project.findFirst({ where: { status: { in: ACTIVE } } });
       if (active) throw new ConflictException({ message: 'Já existe um projeto em andamento', projectId: active.id });
       const project = await tx.project.create({ data: { prompt, idempotencyKey, engine: config.engine, repo, ...source } });
+      if (files.length) await tx.attachment.createMany({ data: files.map((file) => ({ ...file, projectId: project.id })) });
       const task = await tx.task.create({
         data: { projectId: project.id, key: '_plano', agent: 'pm', title: 'Plano do projeto', acceptance: [], paths: [] },
       });
@@ -219,6 +222,9 @@ export class OrchestratorService {
         const start = START[kind](task.title);
         await say({ agent: run.agent as AgentId, ...start, text: start.text + sim(project, kind) });
         const input: RunInput = {
+          attachments: paid(project.engine, kind)
+            ? await tx.attachment.findMany({ where: { projectId }, orderBy: { position: 'asc' } })
+            : [],
           runId: id, projectId, kind, engine: project.engine as RunInput['engine'], folder: project.folder,
           repo: project.repo ? { name: project.repo, base: project.base!, branch: project.branch ?? 'escritorio/mudancas' } : null, budgetUsd: reserve / 1e6, agent: run.agent as AgentId, prompt: project.prompt, round: run.round,
           task: { key: task.key, title: task.title, acceptance: task.acceptance as string[], paths: task.paths as string[] },
