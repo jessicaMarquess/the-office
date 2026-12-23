@@ -51,7 +51,7 @@ export default function Office() {
           aria-label="Agentes trabalhando em um prédio de três andares"
         />
         <div id="topo">
-          <h1>Escritório dos agentes</h1>
+          <h1>Escritório da Jesga</h1>
           <div>
             <button id="pausa" onClick={() => cena.current?.pausa()}>
               {painel.parado ? 'Continuar' : 'Pausar'}
