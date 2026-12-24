@@ -1,26 +1,25 @@
 import { createHash } from 'node:crypto';
-import { mkdir, readFile } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { stripVTControlCharacters } from 'node:util';
 import type { Check } from '@office/contracts';
 import { z } from 'zod';
 import { config } from '../config.js';
-import { clearTests, packageCache, testCopy } from '../workspace.js';
-import { clearContainers, docker, locked, removeContainer } from './docker.js';
+import { clearTests, testCopy } from '../workspace.js';
+import { clearContainers, docker } from './docker.js';
 import { NeedsHelp } from './errors.js';
 import type { AgentRunner, RunContext, RunInput } from './runner.js';
-import { runChecks } from './tests/index.js';
+import { type Command, type Outcome, reason, runStep } from './sandbox.js';
 
 const SCRIPTS = ['lint', 'typecheck', 'check', 'test', 'build'];
+/** Projeto Node novo precisa entregar estes. */
+const REQUIRED = ['typecheck', 'test', 'build'];
 const INSTALL = 'dependências';
 /** Só isto chega ao container com internet. Nada de `.npmrc` nem `.pnpmfile.cjs`, que mandam no instalador. */
 const MANIFEST = /(^|\/)package\.json$|^(package-lock\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml)$/;
 const Package = z.object({ scripts: z.record(z.string(), z.string()).catch({}) });
 
 type Copy = Awaited<ReturnType<typeof testCopy>>;
-type Command = { name: string; install: boolean; args: string[] };
 type Plan = { steps: Command[]; reason?: string };
-type Outcome = { ok: boolean; output: string };
 
 /** O Waldisney: roda o que o projeto já tem, sem IA e sem gasto, em containers descartáveis. */
 export class TestRunner implements AgentRunner {
@@ -49,12 +48,19 @@ export class TestRunner implements AgentRunner {
     const add = (name: string, status: Check['status'], detail?: string, failure?: string) => checks.push({ name, status, detail: detail?.slice(0, 300), failure });
     const now = await testCopy(folder, input.runId, 'atual');
     const plan = await planFor(now, !input.repo);
+    const missing = !input.repo && (input.packages.length || now.files.includes('package.json')) ? REQUIRED.filter((name) => !plan.steps.some((s) => s.name === name)) : [];
+    if (missing.length) {
+      const text = now.files.includes('package.json') ? `Falta no package.json da raiz: ${missing.join(', ')}` : 'Falta o package.json na raiz';
+      const failure = fingerprint('base', text);
+      add('base do projeto', 'falhou', text, failure);
+      if (!input.accepted.includes(failure)) return { ok: false, summary: `A base do projeto está incompleta. ${text}`, checks };
+    }
     if (!plan.steps.length) add('testes', 'nao-verificado', plan.reason);
     const before = new Baseline(folder, input, ctx);
 
     for (const [i, step] of plan.steps.entries()) {
       await ctx.emit({ state: 'testando', text: step.install ? 'Instalando as dependências' : `Rodando: ${step.name}`, speech: step.name });
-      const { ok, output } = await runStep(now, step, input.runId, ctx.signal);
+      const { ok, output } = await installOrRun(now, step, input.runId, ctx.signal);
       if (ok) {
         if (!step.install) add(step.name, 'passou');
         continue;
@@ -82,12 +88,6 @@ export class TestRunner implements AgentRunner {
 /** Números mudam a cada vez, como duração e linha. Nome de teste e mensagem não. */
 const fingerprint = (name: string, output: string) => createHash('sha256').update(`${name}\n${output.replace(/\d+/g, '')}`).digest('hex');
 
-/** A linha que mais explica a falha. O npm e o pnpm terminam com um aviso genérico, que não ajuda. */
-function reason(output: string): string {
-  const lines = output.split('\n').map((l) => l.trim()).filter((l) => l && !/ELIFECYCLE|^npm (error|warn)( |$)(code|path|workspace|location|command|A complete log|Lifecycle)/i.test(l));
-  return lines.findLast((l) => /\b(errors?|failed|falhou|passou do limite|faltou memória)\b|✖|✗/i.test(l)) ?? lines.at(-1) ?? 'Sem mensagem de erro';
-}
-
 /** O commit de partida, montado só se alguma coisa falhar. */
 class Baseline {
   private ready?: Promise<{ copy: Copy; plan: Plan }>;
@@ -111,10 +111,10 @@ class Baseline {
     if (!same) return 'passava';
     await this.ctx.emit({ state: 'testando', text: `Conferindo se já falhava antes: ${step.name}`, speech: 'Isso já era assim?' });
     const install = plan.steps.find((s) => s.install);
-    if (install) this.installed ??= await runStep(copy, install, this.input.runId, this.ctx.signal);
+    if (install) this.installed ??= await installOrRun(copy, install, this.input.runId, this.ctx.signal);
     if (step.install) return this.installed?.ok ? 'passava' : 'falhava';
     if (this.installed && !this.installed.ok) return 'sem-comparacao';
-    return (await runStep(copy, same, this.input.runId, this.ctx.signal)).ok ? 'passava' : 'falhava';
+    return (await installOrRun(copy, same, this.input.runId, this.ctx.signal)).ok ? 'passava' : 'falhava';
   }
 }
 
@@ -145,36 +145,9 @@ async function planFor(copy: Copy, isNew: boolean): Promise<Plan> {
   };
 }
 
-async function runStep(copy: Copy, step: Command, runId: string, signal: AbortSignal): Promise<Outcome> {
-  signal.throwIfAborted();
-  const name = `escritorio-testes-${runId}`;
-  const cache = packageCache();
-  if (step.install) await mkdir(cache, { recursive: true });
-  if (!config.testCommand) await removeContainer(name);
-  const [file, ...args] = config.testCommand ?? [
-    'docker', ...locked(name, '4g'), '--workdir', '/trabalho',
-    // Com internet, nenhum código do projeto roda. Com código do projeto, não há rede.
-    '--network', step.install ? 'bridge' : 'none',
-    '--mount', `type=bind,src=${copy.dir},dst=/trabalho`,
-    ...(step.install ? ['--mount', `type=bind,src=${cache},dst=/pacotes`] : []),
-    '--env', 'CI=1', '--env', 'NO_COLOR=1', '--env', 'NEXT_TELEMETRY_DISABLED=1', '--env', 'ASTRO_TELEMETRY_DISABLED=1',
-    '--env', 'npm_config_update_notifier=false', '--env', 'npm_config_manage_package_manager_versions=false', '--env', 'npm_config_package_manager_strict=false',
-    config.agentImage,
-  ];
-  let result;
-  try {
-    ({ results: [result] } = await runChecks({ cwd: copy.dir, commands: [{ name: step.name, file: file!, args: [...args, ...step.args] }], timeoutMs: config.testTimeoutMs, signal }));
-  } finally {
-    // Matar o cliente do Docker não para o container.
-    if (!config.testCommand && (signal.aborted || !result || result.timedOut)) await removeContainer(name);
-  }
-  signal.throwIfAborted();
-  if (!result) throw new Error('O teste não chegou a rodar');
-  const output = stripVTControlCharacters(result.output).trim();
-  // 125: o próprio Docker falhou. Não é culpa do projeto.
-  if (!config.testCommand && result.exitCode === 125) throw new Error(`O Docker não rodou o teste: ${output.slice(-500)}`);
-  const ok = result.exitCode === 0 && !result.timedOut;
-  if (ok && step.install) await copy.write();
-  if (result.timedOut) return { ok, output: `${output}\nPassou do limite de ${Math.round(config.testTimeoutMs / 1000)} segundos` };
-  return { ok, output: result.exitCode === 137 ? `${output}\nInterrompido: faltou memória` : output };
+/** O código do projeto só entra na pasta depois da instalação. */
+async function installOrRun(copy: Copy, step: Command, runId: string, signal: AbortSignal): Promise<Outcome> {
+  const result = await runStep(copy.dir, step, runId, signal);
+  if (result.ok && step.install) await copy.write();
+  return result;
 }

@@ -92,6 +92,7 @@ export class ExecutorService implements OnApplicationBootstrap, OnModuleDestroy,
             where: { id: run.id, attempt: run.attempt },
             data: { costMicros: { increment: Math.ceil(usd * 1e6) }, reservedMicros: 0 },
           })),
+        reserve: async (usd) => void (await this.db.run.updateMany({ where: mine, data: { reservedMicros: Math.ceil(usd * 1e6) } })),
       });
       stop.signal.throwIfAborted();
       await this.orchestrator.finish(run, output);

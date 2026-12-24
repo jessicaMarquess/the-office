@@ -159,7 +159,8 @@ test('aceitar uma falha não libera outra do mesmo passo', async () => {
 
 test('sem instalar o commit de partida, a falha continua sendo da mudança', async () => {
   projeto({ test: 'exit 1' }, { 'index.html': 'ok', 'package-lock.json': '{"QUEBRADO":1}' });
-  await liga({ paths: [...paths, 'package-lock.json'], voltas: [{ 'package-lock.json': '{}' }] }, { MAX_TRIES: '1' });
+  const novo = JSON.stringify({ name: 'app', scripts: { test: 'exit 1' }, dependencies: { extra: '1.2.3' } });
+  await liga({ paths: [...paths, 'package.json'], pacotes: ['extra'], voltas: [{ 'package.json': novo }] }, { MAX_TRIES: '1' });
   const { id } = await pede('app');
   await aprova(id, 'plano');
   await s.until(id, gate('ajuda'), 'ajuda');

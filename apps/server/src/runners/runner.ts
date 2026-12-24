@@ -1,4 +1,4 @@
-import type { Engine, AgentId, Check, NewEvent, RunKind } from '@office/contracts';
+import type { Engine, AgentId, Check, NewEvent, NewPackage, RunKind } from '@office/contracts';
 
 /** Nome na lista, commit de partida e a branch que a entrega vai criar. */
 export type Repo = { name: string; base: string; branch: string };
@@ -23,6 +23,8 @@ export type RunInput = {
   feedback: string | null;
   /** Guia do Adalberto, se houve design. */
   guide: string | null;
+  /** Pacotes novos que a Jessica aprovou no plano, com a versão. */
+  packages: NewPackage[];
   /** O que o Waldisney rodou por último nesta tarefa. */
   checks: Check[];
   /** Falhas exatas (`Check.failure`) que a Jessica mandou seguir assim mesmo. */
@@ -39,6 +41,8 @@ export type RunContext = {
   saveSession(id: string): Promise<void>;
   /** Troca a reserva pelo gasto informado. Chame assim que souber, antes de qualquer outra coisa. */
   saveCost(usd: number): Promise<void>;
+  /** Reserva de novo, para mais uma chamada na mesma execução. */
+  reserve(usd: number): Promise<void>;
 };
 
 /** Devolve a saída da etapa. O executor valida com RunOutput[kind]; erro lançado conta como falha. */

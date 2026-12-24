@@ -61,9 +61,20 @@ Precisa de `ENGINE=claude`. Aparecem os repositórios Git que estão ao lado da 
 - Links, submódulos e arquivos com cara de segredo (`.env`, `*.pem`, `*.key`) não aparecem para os agentes. Um segredo escrito em um arquivo comum aparece.
 - O código lido vai para a API da Anthropic. Em projeto de empresa ou de cliente, peça autorização antes.
 
+### Projeto novo com stack
+
+Diga a stack no pedido ou nos anexos. Sem isso, página simples sai em HTML, CSS e JavaScript puros.
+
+- **O que dá:** projeto Node com TypeScript, inclusive com várias partes (`pnpm workspaces`), como React, NestJS e Prisma.
+- **Pacotes:** o plano lista cada um, com a versão que o servidor conferiu no npm e o motivo. Aprovar o plano aprova só esses.
+- **Uma etapa por vez:** o plano cobre a primeira e lista as próximas. Depois da entrega, peça a seguinte em **Um que já existe**.
+- **Na entrega:** a tela mostra o comando para ligar o projeto. A equipe não o roda por você, e o banco só é testado aí.
+- **Não dá:** outras linguagens, publicar e pacotes que dependem de script de instalação.
+
 ### O que o Waldisney testa
 
 - **Projeto Node:** precisa de `package.json` e `package-lock.json` ou `pnpm-lock.yaml` na raiz, com commit. Ele roda, se existirem, `lint`, `typecheck`, `check`, `test` e `build`.
+- **Projeto Node novo:** faltar `typecheck`, `test` ou `build` reprova.
 - **Página estática:** confere o `index.html`, os caminhos locais e a sintaxe dos arquivos JavaScript.
 - **Falhou?** Em projeto existente, ele roda o mesmo passo no commit de partida. Se lá já falhava, avisa e não culpa a Creusa.
 - **Fora do alcance:** outras linguagens e testes que precisam de internet, banco ou navegador. Também não roda scripts de instalação dos pacotes. O que não deu para testar aparece como "não verificado", nunca como aprovado.
@@ -268,6 +279,7 @@ O que um agente escreve é tratado como não confiável.
 - **Chave isolada:** ela fica no repassador. O agente nunca a recebe.
 - **Sem terminal:** a Creusa só pode ler, buscar, criar e editar arquivos, e só escreve nos caminhos combinados na tarefa. O servidor confere de novo antes do commit.
 - **Testes sem rede:** o código do projeto roda em um container sem nenhuma rede, em uma cópia descartável sem segredos. As dependências são baixadas antes, em outro container, que recebe só os `package.json` e o lockfile e não executa scripts.
+- **Pacotes com aprovação:** só entram os do plano aprovado, do registro do npm e na versão mostrada. O servidor gera o lockfile e recusa script de instalação, `.npmrc`, `.pnpmfile.cjs` e troca de versão. A Creusa consulta os pacotes em `/pacotes`, só para leitura.
 - **Git só no servidor:** a pasta do agente não tem `.git`. Links simbólicos ou um `.git` plantado são recusados, e os hooks ficam desligados. Ao olhar um projeto que já existe, os filtros configurados nele também não rodam.
 - **Sem surpresa nas suas pastas:** o app nunca reaproveita uma pasta que já existe, e a entrega para se houver mudanças suas nela.
 
@@ -327,5 +339,6 @@ As regras para os agentes estão em `AGENTS.md`, e a divisão, em `docs/plano.md
 - [x] Trabalhar em projetos que já existem
 - [x] Pedido e aprovações em modal, com ditado por voz (falta testar com o microfone)
 - [x] Testes, revisão e design de verdade, com Waldisney, Zuleide e Adalberto (falta testar com a API real)
+- [x] Projeto novo com a stack pedida e pacotes aprovados (falta testar com a API real)
 - [ ] Genivaldo com Codex
 - [x] Anexar imagens e textos ao pedido (falta validar um board do Whimsical com a API real)
