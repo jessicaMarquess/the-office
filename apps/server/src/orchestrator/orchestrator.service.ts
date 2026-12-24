@@ -344,7 +344,7 @@ export class OrchestratorService {
             : { agent: 'qa', state: 'entregando', target: agent, text: `Testes falharam: ${task.title}`, speech: 'Não passou, volta!' },
         );
         await s.say({ agent: 'qa', state: 'cafe', text: '' });
-        return ok ? this.queue(s.tx, task, 'revisao') : this.fix(s, task, `Os testes falharam: ${summary}`, { after: kind, failed: checks.filter((c) => c.status === 'falhou').map((c) => c.name) });
+        return ok ? this.queue(s.tx, task, 'revisao') : this.fix(s, task, `Os testes falharam: ${summary}`, { after: kind, failed: checks.flatMap((c) => (c.status === 'falhou' && c.failure ? [c.failure] : [])) });
       }
       case 'revisao': {
         const { approved, issues } = output as { approved: boolean; issues: { file: string; problem: string; fix: string }[] };
@@ -379,10 +379,10 @@ export class OrchestratorService {
     if (s.project.engine !== 'claude')
       return this.ask(s, 'rev', { gate: 'merge', title: 'Zuleide aprovou o código', summary: names }, 'Posso fazer o merge?', 'entrega');
 
-    const last = (kind: RunKind) => s.tx.run.findFirst({ where: { projectId: s.project.id, kind, status: 'concluida' }, orderBy: { finishedAt: 'desc' } });
-    const code = await last('codigo');
-    const tests = await last('testes');
-    const checks = (tests && RunOutput.testes.parse(tests.output).checks) ?? [];
+    const code = await s.tx.run.findFirst({ where: { projectId: s.project.id, kind: 'codigo', status: 'concluida' }, orderBy: { finishedAt: 'desc' } });
+    // Só vale o teste desta rodada: um resultado antigo diria que passou um código que mudou.
+    const { checks: ran } = await context(s.tx, s.project.id, task);
+    const checks: Check[] = ran.length ? ran : [{ name: 'testes', status: 'nao-verificado', detail: 'Os testes não chegaram a rodar no código final' }];
     const warnings = await this.warnings(s);
     const summary = [
       checks.every((c) => c.status === 'passou') ? 'O Waldisney rodou os testes que o projeto tem e todos passaram.'

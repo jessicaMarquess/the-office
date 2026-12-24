@@ -104,6 +104,8 @@ export const Check = z.object({
   name: z.string().max(60),
   status: z.enum(['passou', 'falhou', 'ja-falhava', 'nao-verificado']),
   detail: z.string().max(300).optional(),
+  /** Resumo da saída que falhou: aceitar esta falha não aceita outra do mesmo passo. */
+  failure: z.string().max(64).optional(),
 });
 export const TestOutput = z.object({ ok: z.boolean(), summary: z.string().max(2000), checks: z.array(Check).max(10).optional() });
 /** O guia vai para a Creusa e a Zuleide pelo pedido: nunca vira arquivo do projeto. */

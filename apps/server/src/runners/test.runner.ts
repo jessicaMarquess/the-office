@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { mkdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { stripVTControlCharacters } from 'node:util';
@@ -45,7 +46,7 @@ export class TestRunner implements AgentRunner {
 
   private async check(input: RunInput, folder: string, ctx: RunContext) {
     const checks: Check[] = [];
-    const add = (name: string, status: Check['status'], detail?: string) => checks.push({ name, status, detail: detail?.slice(0, 300) });
+    const add = (name: string, status: Check['status'], detail?: string, failure?: string) => checks.push({ name, status, detail: detail?.slice(0, 300), failure });
     const now = await testCopy(folder, input.runId, 'atual');
     const plan = await planFor(now, !input.repo);
     if (!plan.steps.length) add('testes', 'nao-verificado', plan.reason);
@@ -59,21 +60,27 @@ export class TestRunner implements AgentRunner {
         continue;
       }
       const last = reason(output);
-      const known = !input.accepted.includes(step.name) && (await before.fails(step));
-      if (!known && !input.accepted.includes(step.name)) {
-        add(step.name, 'falhou', last);
+      const failure = fingerprint(step.name, output);
+      const accepted = input.accepted.includes(failure);
+      const past = accepted ? 'passava' : await before.compare(step);
+      const known = past === 'falhava';
+      if (!known && !accepted) {
+        add(step.name, 'falhou', past === 'sem-comparacao' ? `${last} (não deu para comparar com o commit de partida)` : last, failure);
         for (const next of plan.steps.slice(i + 1)) add(next.name, 'nao-verificado', `Não rodou: parou em ${step.name}`);
         return { ok: false, summary: `${step.name} não passou. Fim da saída, só para consulta:\n${output.slice(-1500)}`, checks };
       }
       if (step.install) {
-        add(step.name, known ? 'nao-verificado' : 'falhou', `Não deu para instalar, então nada foi testado. ${last}`);
+        add(step.name, known ? 'nao-verificado' : 'falhou', `Não deu para instalar, então nada foi testado. ${last}`, failure);
         break;
       }
-      add(step.name, known ? 'ja-falhava' : 'falhou', last);
+      add(step.name, known ? 'ja-falhava' : 'falhou', last, failure);
     }
     return { ok: true, summary: checks.map((c) => `${c.name}: ${c.status}`).join(', '), checks };
   }
 }
+
+/** Números mudam a cada vez, como duração e linha. Nome de teste e mensagem não. */
+const fingerprint = (name: string, output: string) => createHash('sha256').update(`${name}\n${output.replace(/\d+/g, '')}`).digest('hex');
 
 /** A linha que mais explica a falha. O npm e o pnpm terminam com um aviso genérico, que não ajuda. */
 function reason(output: string): string {
@@ -96,17 +103,18 @@ class Baseline {
   }
 
   /** O mesmo passo já falhava antes? Passo que não existia lá é novo: a falha é da mudança. */
-  async fails(step: Command): Promise<boolean> {
-    if (!this.input.repo) return false;
+  async compare(step: Command): Promise<'passava' | 'falhava' | 'sem-comparacao'> {
+    if (!this.input.repo) return 'passava';
     this.ready ??= testCopy(this.folder, this.input.runId, 'base').then(async (copy) => ({ copy, plan: await planFor(copy, false) }));
     const { copy, plan } = await this.ready;
     const same = plan.steps.find((s) => s.name === step.name);
-    if (!same) return false;
+    if (!same) return 'passava';
     await this.ctx.emit({ state: 'testando', text: `Conferindo se já falhava antes: ${step.name}`, speech: 'Isso já era assim?' });
     const install = plan.steps.find((s) => s.install);
     if (install) this.installed ??= await runStep(copy, install, this.input.runId, this.ctx.signal);
-    if (this.installed && !this.installed.ok) return true;
-    return step.install ? false : !(await runStep(copy, same, this.input.runId, this.ctx.signal)).ok;
+    if (step.install) return this.installed?.ok ? 'passava' : 'falhava';
+    if (this.installed && !this.installed.ok) return 'sem-comparacao';
+    return (await runStep(copy, same, this.input.runId, this.ctx.signal)).ok ? 'passava' : 'falhava';
   }
 }
 

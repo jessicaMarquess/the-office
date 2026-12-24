@@ -176,10 +176,11 @@ export async function changes(folder: string): Promise<Changes> {
   return { total: files.length, files: files.slice(0, 100) };
 }
 
-/** O diff inteiro, ou `null` se passar do limite. Protegidos nunca mudam, então nunca aparecem aqui. */
-export async function diff(folder: string, maxBytes: number): Promise<string | null> {
+/** O diff inteiro ou, se passar do limite, a lista completa de arquivos. Protegidos nunca mudam, então nunca aparecem aqui. */
+export async function diff(folder: string, maxBytes: number): Promise<string | { files: string[] }> {
   const text = await git(folder, ['diff', '--no-color', '--no-renames', '--no-ext-diff', '--no-textconv', 'main', BRANCH]);
-  return Buffer.byteLength(text) > maxBytes ? null : text;
+  if (Buffer.byteLength(text) <= maxBytes) return text;
+  return { files: (await git(folder, ['diff', '--name-only', '-z', '--no-renames', '--no-ext-diff', 'main', BRANCH])).split('\0').filter(Boolean) };
 }
 
 /* ---------- cópias para testar ---------- */

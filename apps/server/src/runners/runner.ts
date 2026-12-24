@@ -25,7 +25,7 @@ export type RunInput = {
   guide: string | null;
   /** O que o Waldisney rodou por último nesta tarefa. */
   checks: Check[];
-  /** Passos que falham e a Jessica mandou seguir assim mesmo. */
+  /** Falhas exatas (`Check.failure`) que a Jessica mandou seguir assim mesmo. */
   accepted: string[];
   /** Erro da tentativa anterior desta mesma execução. */
   lastError: string | null;

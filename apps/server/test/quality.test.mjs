@@ -142,6 +142,57 @@ test('seguir assim mesmo: depois do teste a Zuleide ainda revisa, e o merge most
   assert.equal((await s.until(id, (x) => x.status === 'concluido', 'fim')).branch, 'escritorio/landing-teste');
 });
 
+test('aceitar uma falha não libera outra do mesmo passo', async () => {
+  const mostra = 'node -e "const t=require(\'fs\').readFileSync(\'index.html\',\'utf8\');console.log(t, Date.now());process.exit(t.includes(\'QUEBRA\')?1:0)"';
+  projeto({ test: mostra }, { 'index.html': 'ok' });
+  const t = (key) => ({ key, agent: 'dev1', title: key, acceptance: ['abre'], paths });
+  await liga({ tarefas: [t('um'), t('dois'), t('tres')], voltas: [{ 'index.html': 'QUEBRA um' }, { 'index.html': 'QUEBRA um' }, { 'index.html': 'QUEBRA outra' }] }, { MAX_TRIES: '1' });
+  const { id } = await pede('app');
+  await aprova(id, 'plano');
+  const a = (await s.until(id, gate('ajuda'), 'ajuda')).approval;
+  assert.match(a.summary, /^um/);
+  await s.decide(a.id, OK);
+  // A tarefa dois tem a mesma falha e passa direto; a três tem outra e para.
+  const b = (await s.until(id, (x) => x.approval && x.approval.id !== a.id, 'ajuda da três')).approval;
+  assert.match(b.summary, /^tres.*QUEBRA outra/s);
+});
+
+test('sem instalar o commit de partida, a falha continua sendo da mudança', async () => {
+  projeto({ test: 'exit 1' }, { 'index.html': 'ok', 'package-lock.json': '{"QUEBRADO":1}' });
+  await liga({ paths: [...paths, 'package-lock.json'], voltas: [{ 'package-lock.json': '{}' }] }, { MAX_TRIES: '1' });
+  const { id } = await pede('app');
+  await aprova(id, 'plano');
+  await s.until(id, gate('ajuda'), 'ajuda');
+  const [{ output }] = await db.rows(`SELECT output FROM "Run" WHERE "projectId" = $1 AND kind = 'testes'`, [id]);
+  assert.equal(output.ok, false);
+  assert.match(output.checks[0].detail, /não deu para comparar/);
+});
+
+test('se os testes nem rodaram no código final, o merge não mostra resultado antigo', async () => {
+  await liga();
+  const { id } = await s.create();
+  await aprova(id, 'plano');
+  const a = (await s.until(id, gate('merge'), 'merge')).approval;
+  assert.equal(a.checks[0].status, 'passou');
+  await s.stop('SIGKILL');
+  await liga({}, { TEST_COMMAND: 'null', AGENT_IMAGE: 'office-nao-existe:x' });
+  await s.decide(a.id, { decision: 'ajustar', feedback: 'mais', agent: 'dev1' });
+  await aprova(id, 'ajuda');
+  const p = await s.until(id, (x) => x.approval?.gate === 'merge' && x.approval.id !== a.id, 'novo merge');
+  assert.deepEqual(situacoes(p), ['testes:nao-verificado']);
+  assert.match(p.approval.summary, /Ninguém conseguiu rodar/);
+});
+
+test('diff grande vira a lista completa de arquivos', async () => {
+  await liga({ paths: ['**'], voltas: [Object.fromEntries(Array.from({ length: 130 }, (_, i) => [`css/f${i}.css`, 'a'.repeat(600)]))] });
+  const { id } = await s.create();
+  await aprova(id, 'plano');
+  await s.until(id, gate('merge'), 'merge');
+  const { prompt } = chamadas('revisao')[0];
+  for (let i = 0; i < 130; i++) assert.ok(prompt.includes(`- css/f${i}.css`), i);
+  assert.ok(prompt.length < 10_000);
+});
+
 test('ajuda sem código pronto não aceita seguir', async () => {
   await liga({ orcamento: true });
   const { id } = await s.create();
@@ -205,13 +256,16 @@ test('página estática: caminho quebrado e JavaScript inválido reprovam; o res
   };
   const bom = {
     'index.html': `<a href="#x"></a><a href="https://x.y/z"></a><a href="mailto:a@b.c"></a><a href="sobre/"></a><img src='img/a%20b.svg?v=1'>
-      <!-- <img src="velho.png"> --><script>const h = '<img src="nada.png">';</script><script src="/js/m.js" type="module"></script>`,
+      <!-- <img src="velho.png"> --><script>const h = '<img src="nada.png">';</script><script src="/js/m.js" type="module"></script>
+      <script type="module">import "/js/n.js"; await 1;</script><script type="application/json">{"a": 1}</script><a data-x="src=nada" href=sobre/index.html>use src=foto</a>`,
     'sobre/index.html': '<a href="../index.html#topo"></a>', 'img/a b.svg': 'x', 'js/m.js': 'import { a } from "./n.js"; a();', 'js/n.js': 'export const a = () => 1;', 'js/c.js': 'with (Math) { max(1, 2); }',
   };
   assert.deepEqual(confere(bom), [0, '']);
   for (const [muda, motivo] of [
     [{ 'sobre/index.html': '<img src="foto.png">' }, /sobre\/index\.html: não achei foto\.png/],
     [{ 'sobre/index.html': '<a href="../../fora.html"></a>' }, /não achei/],
+    [{ 'sobre/index.html': '<img src=foto.png>' }, /não achei foto\.png/],
+    [{ 'sobre/index.html': '<script>const = 1</script>' }, /sobre\/index\.html, script 1: .*SyntaxError/],
     [{ 'js/n.js': 'const = 1' }, /js\/n\.js: .*SyntaxError/],
   ]) {
     const [status, saida] = confere({ ...bom, ...muda });

@@ -74,8 +74,7 @@ export class ClaudeRunner implements AgentRunner {
     }
     if (input.kind === 'revisao' && input.folder) {
       const { dir } = await prepare(input.folder, input.projectId, input.runId, input.repo);
-      const text = await diff(input.folder, MAX_DIFF);
-      const prompt = reviewPrompt(input, text ?? { files: (await changes(input.folder)).files.map((f) => f.path) });
+      const prompt = reviewPrompt(input, await diff(input.folder, MAX_DIFF));
       const { issues } = ReviewIssues.parse(await this.ask(prompt, input, ctx, spending, dir));
       return { approved: !issues.length, issues };
     }
