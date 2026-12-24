@@ -44,7 +44,12 @@ export default function Office() {
         rel="stylesheet"
         href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;600;700&family=Pixelify+Sans:wght@500;700&display=swap"
       />
-      <section id="palco" aria-label="Prédio dos agentes em corte lateral">
+      {/* Extensões podem inserir data-landmark-index no palco e no main antes da hidratação. */}
+      <section
+        id="palco"
+        aria-label="Prédio dos agentes em corte lateral"
+        suppressHydrationWarning
+      >
         <canvas
           id="cena"
           ref={canvas}
@@ -80,7 +85,7 @@ export default function Office() {
           </div>
         ))}
       </section>
-      <main>
+      <main suppressHydrationWarning>
         <Pedido projeto={projeto} aviso={aviso} acoes={acoes} />
         <ol id="etapas">
           {etapas.map((nome, i) => (
