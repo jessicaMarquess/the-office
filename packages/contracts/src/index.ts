@@ -99,16 +99,25 @@ export const Changes = z.object({
 export const CodeOutput = WorkOutput.extend({ changes: Changes.optional() });
 /** `branch`: onde o trabalho ficou, quando o projeto já existia. */
 export const DeliveryOutput = WorkOutput.extend({ branch: z.string().optional() });
-export const TestOutput = z.object({ ok: z.boolean(), summary: z.string().max(2000) });
-export const ReviewOutput = z
-  .object({
-    approved: z.boolean(),
-    issues: z.array(z.object({ file: z.string().max(500), problem: z.string().max(500), fix: z.string().max(500) })).max(8),
-  })
-  .refine((r) => r.approved === (r.issues.length === 0), 'aprovar exige zero problemas; reprovar exige pelo menos um');
+/** `ja-falhava`: o mesmo passo também falha no commit de partida, então a culpa não é da mudança. */
+export const Check = z.object({
+  name: z.string().max(60),
+  status: z.enum(['passou', 'falhou', 'ja-falhava', 'nao-verificado']),
+  detail: z.string().max(300).optional(),
+});
+export const TestOutput = z.object({ ok: z.boolean(), summary: z.string().max(2000), checks: z.array(Check).max(10).optional() });
+/** O guia vai para a Creusa e a Zuleide pelo pedido: nunca vira arquivo do projeto. */
+export const DesignOutput = WorkOutput.extend({ guide: z.string().trim().min(1).max(6000).optional() });
+export const ReviewIssues = z.object({
+  issues: z.array(z.object({ file: z.string().max(500), problem: z.string().max(500), fix: z.string().max(500) })).max(8),
+});
+export const ReviewOutput = ReviewIssues.extend({ approved: z.boolean() }).refine(
+  (r) => r.approved === (r.issues.length === 0),
+  'aprovar exige zero problemas; reprovar exige pelo menos um',
+);
 export const RunOutput = {
   plano: Plan,
-  design: WorkOutput,
+  design: DesignOutput,
   codigo: CodeOutput,
   testes: TestOutput,
   revisao: ReviewOutput,
@@ -123,6 +132,11 @@ export const Approval = z.object({
   summary: z.string(),
   plan: Plan.optional(),
   changes: Changes.optional(),
+  /** No merge: o que o Waldisney rodou por último e os problemas que a Jessica aceitou. */
+  checks: z.array(Check).optional(),
+  warnings: z.array(z.string()).optional(),
+  /** Pedido de ajuda que aceita "Seguir assim mesmo". */
+  canAccept: z.boolean().optional(),
 });
 export const Decision = z.discriminatedUnion('decision', [
   z.object({ decision: z.literal('aprovado') }),
@@ -169,4 +183,5 @@ export type Approval = z.infer<typeof Approval>;
 export type Decision = z.infer<typeof Decision>;
 export type Engine = z.infer<typeof Engine>;
 export type Notice = z.infer<typeof Notice>;
+export type Check = z.infer<typeof Check>;
 export type Changes = z.infer<typeof Changes>;

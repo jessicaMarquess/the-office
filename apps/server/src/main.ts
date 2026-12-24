@@ -13,11 +13,12 @@ import { ClaudeRunner } from './runners/claude.runner.js';
 import { DeliveryRunner } from './runners/delivery.runner.js';
 import { FakeRunner } from './runners/fake.runner.js';
 import { RUNNERS, type Runners } from './runners/runner.js';
+import { TestRunner } from './runners/test.runner.js';
 
 const fake = new FakeRunner();
 const claude = new ClaudeRunner();
 const allFake = { plano: fake, design: fake, codigo: fake, testes: fake, revisao: fake, entrega: fake };
-const runners: Runners = { fake: allFake, claude: { ...allFake, plano: claude, codigo: claude, entrega: new DeliveryRunner() } };
+const runners: Runners = { fake: allFake, claude: { plano: claude, design: claude, codigo: claude, testes: new TestRunner(), revisao: claude, entrega: new DeliveryRunner() } };
 
 @Module({
   controllers: [ProjectsController, ApprovalsController, ReposController],

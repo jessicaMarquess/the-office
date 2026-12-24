@@ -1,18 +1,26 @@
 import { decodeAttachment } from '../attachments.js';
 import { BadRequestException, ConflictException, Inject, Injectable, NotFoundException } from '@nestjs/common';
 import {
-  type AgentId, AgentId as AgentIds, Changes, type CreateProject, type Decision, DeliveryOutput, type Gate, type NewEvent, type Notice, Plan, type Project, type RunKind, RunOutput,
+  type AgentId, AgentId as AgentIds, Changes, Check, type CreateProject, type Decision, DeliveryOutput, type Gate, type NewEvent, type Notice, Plan, type Project, type RunKind, RunOutput,
 } from '@office/contracts';
+import { z } from 'zod';
 import { Subject } from 'rxjs';
 import { config } from '../config.js';
 import { Db } from '../db.js';
 import { EventsService } from '../events.service.js';
 import type { Approval, Prisma, Project as ProjectRow, Run, Task } from '../generated/client.js';
-import { paid, type RunInput, simulated } from '../runners/runner.js';
+import { paid, type RunInput } from '../runners/runner.js';
 import { finalDir, freeFolder, openRepo, repoPath, workDir } from '../workspace.js';
 
 type Tx = Prisma.TransactionClient;
+type Found = Omit<z.infer<typeof Problem>, 'problem'>;
 type Step = { tx: Tx; project: ProjectRow; say(event: NewEvent | Notice): Promise<void> };
+
+/** O que a aprovação do merge guarda. Antes da T07 era só a lista de arquivos. */
+const MergeData = z.object({ changes: Changes.optional(), checks: z.array(Check).default([]), warnings: z.array(z.string()).default([]) });
+const mergeData = (data: unknown) => MergeData.parse(data && typeof data === 'object' && 'total' in data ? { changes: data } : data);
+/** Problema achado depois do código: a Jessica pode seguir assim mesmo. */
+const Problem = z.object({ after: z.enum(['testes', 'revisao']), problem: z.string(), failed: z.array(z.string()) });
 
 const ACTIVE = ['rodando', 'aguardando'];
 const MAX_FAILURES = 2;
@@ -88,7 +96,8 @@ export class OrchestratorService {
         ? {
             id: a.id, gate: a.gate as Gate, title: a.title, summary: a.summary,
             plan: a.gate === 'plano' && a.data ? Plan.parse(a.data) : undefined,
-            changes: a.gate === 'merge' && a.data ? Changes.parse(a.data) : undefined,
+            ...(a.gate === 'merge' && a.data ? mergeData(a.data) : {}),
+            ...(a.gate === 'ajuda' && a.data ? { canAccept: true } : {}),
           }
         : null,
       engine: p.engine as Project['engine'],
@@ -136,7 +145,7 @@ export class OrchestratorService {
         if (a.decision === input.decision && a.feedback === feedback && a.agent === agent) return; // clique repetido
         throw new ConflictException('Esta decisão já foi tomada');
       }
-      if (a.gate === 'ajuda' && input.decision === 'aprovado') throw new BadRequestException('Diga o que a equipe deve fazer');
+      if (a.gate === 'ajuda' && input.decision === 'aprovado' && !a.data) throw new BadRequestException('Diga o que a equipe deve fazer');
       if (a.gate === 'merge' && input.decision === 'ajustar' && !input.agent) throw new BadRequestException('Escolha quem faz o ajuste');
 
       await s.tx.approval.update({ where: { id: a.id }, data: { decision: input.decision, feedback, agent, decidedAt: new Date() } });
@@ -145,6 +154,7 @@ export class OrchestratorService {
 
       if (input.decision === 'ajustar') await this.adjust(s, a, input);
       else if (a.gate === 'plano') await this.planApproved(s, Plan.parse(a.data));
+      else if (a.gate === 'ajuda') await this.goAhead(s, a);
       else await this.mergeApproved(s);
     });
     return this.get(found.projectId);
@@ -161,6 +171,15 @@ export class OrchestratorService {
     const kind = a.kind as RunKind;
     await s.say({ agent: agentFor(task, kind), state: 'lendo', text: 'Lendo o que você pediu', speech: 'Deixa comigo!', status: await this.status(s) });
     await this.again(s, task, kind, input.feedback, 1);
+  }
+
+  /** Depois dos testes ainda falta a Zuleide olhar; depois dela, a tarefa conta como feita. */
+  private async goAhead(s: Step, a: Approval) {
+    const task = await s.tx.task.findUniqueOrThrow({ where: { id: a.taskId! } });
+    const { after } = Problem.parse(a.data);
+    await s.say({ agent: agentFor(task, a.kind as RunKind), state: 'cafe', text: `Seguindo assim mesmo: ${task.title}`, status: await this.status(s) });
+    if (after === 'testes') return this.queue(s.tx, task, 'revisao');
+    return this.taskDone(s, task);
   }
 
   private async planApproved(s: Step, plan: Plan) {
@@ -182,7 +201,8 @@ export class OrchestratorService {
     const devs = tasks.filter((t) => t.agent !== 'design');
     for (const agent of new Set(devs.map((t) => t.agent as AgentId)))
       await s.say({ agent: from, state: 'entregando', target: agent, text: `Passando a tarefa para ${NAMES[agent]}`, speech: `É com você, ${NAMES[agent]}!`, stage: 'codigo', status: 'rodando' });
-    for (const t of devs) await this.queue(s.tx, t, 'codigo');
+    // Uma tarefa por dev de cada vez: a próxima só sai quando a anterior for aprovada.
+    for (const t of devs) if (devs.find((d) => d.agent === t.agent) === t) await this.queue(s.tx, t, 'codigo');
   }
 
   private async mergeApproved(s: Step) {
@@ -220,14 +240,15 @@ export class OrchestratorService {
         });
         const { task } = run;
         const start = START[kind](task.title);
-        await say({ agent: run.agent as AgentId, ...start, text: start.text + sim(project, kind) });
+        await say({ agent: run.agent as AgentId, ...start });
         const input: RunInput = {
-          attachments: paid(project.engine, kind)
+          attachments: paid(project.engine, kind) && kind !== 'revisao'
             ? await tx.attachment.findMany({ where: { projectId }, orderBy: { position: 'asc' } })
             : [],
           runId: id, projectId, kind, engine: project.engine as RunInput['engine'], folder: project.folder,
           repo: project.repo ? { name: project.repo, base: project.base!, branch: project.branch ?? 'escritorio/mudancas' } : null, budgetUsd: reserve / 1e6, agent: run.agent as AgentId, prompt: project.prompt, round: run.round,
           task: { key: task.key, title: task.title, acceptance: task.acceptance as string[], paths: task.paths as string[] },
+          ...(await context(tx, projectId, task)),
           feedback: task.feedback, lastError: run.error, sessionId: run.sessionId,
         };
         return { run: claimed, input };
@@ -269,7 +290,8 @@ export class OrchestratorService {
       });
       if (retry) return;
       const task = await s.tx.task.findUniqueOrThrow({ where: { id: run.taskId } });
-      await this.askHelp(s, task, run.kind as RunKind, error);
+      const kind = run.kind as RunKind;
+      await this.askHelp(s, task, kind, error, kind === 'testes' || kind === 'revisao' ? { after: kind, failed: [] } : undefined);
     });
   }
 
@@ -309,36 +331,29 @@ export class OrchestratorService {
         await s.say({ agent, state: 'cafe', text: '' });
         return this.queue(s.tx, task, 'testes');
       case 'testes': {
-        const { ok, summary } = output as { ok: boolean; summary: string };
+        const { ok, summary, checks = [] } = RunOutput.testes.parse(output);
+        const ran = checks.some((c) => c.status !== 'nao-verificado');
+        const all = checks.every((c) => c.status === 'passou');
         await s.say(
           ok
-            ? { agent: 'qa', state: 'entregando', target: 'rev', text: `Testes passaram: ${task.title}${sim(s.project, kind)}`, speech: sim(s.project, kind) ? 'Finge que testei, Zu!' : 'Passou tudo, Zu!', stage: 'revisao' }
+            ? {
+                agent: 'qa', state: 'entregando', target: 'rev', stage: 'revisao',
+                text: `${all ? 'Testes passaram' : ran ? 'Testes com ressalvas' : 'Não deu para testar'}: ${task.title}`,
+                speech: all ? 'Passou tudo, Zu!' : ran ? 'Passou, com ressalvas' : 'Não deu pra testar, Zu',
+              }
             : { agent: 'qa', state: 'entregando', target: agent, text: `Testes falharam: ${task.title}`, speech: 'Não passou, volta!' },
         );
         await s.say({ agent: 'qa', state: 'cafe', text: '' });
-        return ok ? this.queue(s.tx, task, 'revisao') : this.fix(s, task, `Os testes falharam: ${summary}`);
+        return ok ? this.queue(s.tx, task, 'revisao') : this.fix(s, task, `Os testes falharam: ${summary}`, { after: kind, failed: checks.filter((c) => c.status === 'falhou').map((c) => c.name) });
       }
       case 'revisao': {
         const { approved, issues } = output as { approved: boolean; issues: { file: string; problem: string; fix: string }[] };
         if (!approved) {
           await s.say({ agent: 'rev', state: 'entregando', target: agent, text: `Pediu correção: ${issues[0]!.problem}`, speech: 'Falta corrigir isso aqui' });
           await s.say({ agent: 'rev', state: 'cafe', text: '' });
-          return this.fix(s, task, issues.map((i) => `${i.file}: ${i.problem}. ${i.fix}`).join('\n'));
+          return this.fix(s, task, 'A Zuleide pediu correção:\n' + issues.map((i) => `${i.file}: ${i.problem}. ${i.fix}`).join('\n'), { after: kind, failed: [] });
         }
-        await s.tx.task.update({ where: { id: task.id }, data: { done: true } });
-        const all = await s.tx.task.findMany({ where: { projectId: s.project.id, agent: { not: 'pm' } } });
-        if (all.some((t) => !t.done)) return s.say({ agent: 'rev', state: 'cafe', text: `Aprovou: ${task.title}${sim(s.project, kind)}` });
-        if (s.project.engine === 'claude') {
-          const last = await s.tx.run.findFirst({ where: { projectId: s.project.id, kind: 'codigo', status: 'concluida' }, orderBy: { finishedAt: 'desc' } });
-          const { changes } = RunOutput.codigo.parse(last?.output);
-          return this.ask(s, 'rev', {
-            gate: 'merge', title: s.project.repo ? 'Confira antes da entrega' : 'Confira antes do merge', data: changes,
-            summary: (s.project.repo
-              ? 'Ninguém compilou nem testou: a revisão ainda é simulada. Aprovar cria uma branch no seu projeto, sem mexer na que está aberta.'
-              : 'Os testes e a revisão ainda são simulados: abra os arquivos e veja se ficou bom.') + ` Tarefas feitas: ${all.map((t) => t.title).join(', ')}.`,
-          }, 'Dá uma olhada, chefe?', 'entrega');
-        }
-        return this.ask(s, 'rev', { gate: 'merge', title: 'Zuleide aprovou o código', summary: `Tarefas revisadas e testadas: ${all.map((t) => t.title).join(', ')}.` }, 'Posso fazer o merge?', 'entrega');
+        return this.taskDone(s, task);
       }
       case 'entrega':
         if (s.project.repo) await s.tx.project.update({ where: { id: s.project.id }, data: { branch: DeliveryOutput.parse(output).branch } });
@@ -347,8 +362,52 @@ export class OrchestratorService {
     }
   }
 
-  private async fix(s: Step, task: Task, feedback: string) {
-    if (task.tries >= config.maxTries) return this.askHelp(s, task, 'codigo', feedback);
+  /** Tarefa aprovada: a dev pega a próxima ou, se era a última, a Jessica decide a entrega. */
+  private async taskDone(s: Step, task: Task) {
+    await s.tx.task.update({ where: { id: task.id }, data: { done: true } });
+    const all = await s.tx.task.findMany({ where: { projectId: s.project.id, agent: { not: 'pm' } }, orderBy: { createdAt: 'asc' } });
+    const left = all.filter((t) => !t.done);
+    if (left.length) {
+      const next = left.find((t) => t.agent === task.agent);
+      if (next) {
+        await s.say({ agent: 'rev', state: 'entregando', target: next.agent as AgentId, text: `Próxima tarefa: ${next.title}`, speech: 'Pode ir pra próxima!', stage: 'codigo' });
+        await this.queue(s.tx, next, 'codigo');
+      }
+      return s.say({ agent: 'rev', state: 'cafe', text: `Tarefa encerrada: ${task.title}` });
+    }
+    const names = `Tarefas feitas: ${all.map((t) => t.title).join(', ')}.`;
+    if (s.project.engine !== 'claude')
+      return this.ask(s, 'rev', { gate: 'merge', title: 'Zuleide aprovou o código', summary: names }, 'Posso fazer o merge?', 'entrega');
+
+    const last = (kind: RunKind) => s.tx.run.findFirst({ where: { projectId: s.project.id, kind, status: 'concluida' }, orderBy: { finishedAt: 'desc' } });
+    const code = await last('codigo');
+    const tests = await last('testes');
+    const checks = (tests && RunOutput.testes.parse(tests.output).checks) ?? [];
+    const warnings = await this.warnings(s);
+    const summary = [
+      checks.every((c) => c.status === 'passou') ? 'O Waldisney rodou os testes que o projeto tem e todos passaram.'
+        : checks.some((c) => c.status !== 'nao-verificado') ? 'Nem tudo passou nos testes: veja abaixo.' : 'Ninguém conseguiu rodar os testes deste projeto: o motivo está abaixo.',
+      warnings.length ? 'Você mandou seguir com problemas em aberto.' : 'A Zuleide revisou e aprovou.',
+      s.project.repo ? 'Aprovar cria uma branch no seu projeto, sem mexer na que está aberta.' : 'Abra os arquivos e veja se ficou do seu jeito.',
+      names,
+    ].join(' ');
+    return this.ask(s, 'rev', {
+      gate: 'merge', title: warnings.length ? 'Confira antes da entrega' : 'Zuleide aprovou o código', summary,
+      data: { changes: RunOutput.codigo.parse(code?.output).changes, checks, warnings },
+    }, 'Dá uma olhada, chefe?', 'entrega');
+  }
+
+  /** Problemas que a Jessica aceitou e ninguém mexeu desde então. */
+  private async warnings(s: Step): Promise<string[]> {
+    const accepted = await s.tx.approval.findMany({ where: { projectId: s.project.id, gate: 'ajuda', decision: 'aprovado' }, orderBy: { decidedAt: 'asc' } });
+    const open: string[] = [];
+    for (const a of accepted)
+      if (!(await s.tx.run.count({ where: { taskId: a.taskId!, kind: 'codigo', createdAt: { gt: a.decidedAt! } } }))) open.push(Problem.parse(a.data).problem);
+    return open;
+  }
+
+  private async fix(s: Step, task: Task, feedback: string, found: Found) {
+    if (task.tries >= config.maxTries) return this.askHelp(s, task, 'codigo', feedback, found);
     await this.again(s, task, 'codigo', feedback, task.tries + 1);
   }
 
@@ -357,9 +416,9 @@ export class OrchestratorService {
     await this.queue(s.tx, updated, kind);
   }
 
-  private askHelp(s: Step, task: Task, kind: RunKind, reason: string) {
+  private askHelp(s: Step, task: Task, kind: RunKind, reason: string, found?: Found) {
     const who = agentFor(task, kind);
-    return this.ask(s, who, { gate: 'ajuda', title: `${NAMES[who]} precisa de ajuda`, summary: `${task.title}. ${reason}`.slice(0, 1500), taskId: task.id, kind }, 'Travei aqui, chefe');
+    return this.ask(s, who, { gate: 'ajuda', title: `${NAMES[who]} precisa de ajuda`, summary: `${task.title}. ${reason}`.slice(0, 1500), taskId: task.id, kind, data: found && { ...found, problem: `${task.title}: ${reason}`.slice(0, 600) } }, 'Travei aqui, chefe');
   }
 
   private async ask(s: Step, agent: AgentId, data: Omit<Prisma.ApprovalUncheckedCreateInput, 'projectId'>, speech: string, stage?: NewEvent['stage']) {
@@ -413,7 +472,19 @@ async function spent(tx: Tx, projectId: string): Promise<number> {
   const { _sum } = await tx.run.aggregate({ where: { projectId }, _sum: { costMicros: true, reservedMicros: true } });
   return (_sum.costMicros ?? 0) + (_sum.reservedMicros ?? 0);
 }
-const sim = (project: ProjectRow, kind: RunKind) => (simulated(project.engine, kind) ? ' (simulado)' : '');
+
+/** O que as etapas anteriores deixaram para esta. */
+async function context(tx: Tx, projectId: string, task: Task): Promise<Pick<RunInput, 'guide' | 'checks' | 'accepted'>> {
+  const last = (where: Prisma.RunWhereInput) => tx.run.findFirst({ where: { projectId, status: 'concluida', ...where }, orderBy: { finishedAt: 'desc' } });
+  const design = await last({ kind: 'design' });
+  const tests = await last({ kind: 'testes', taskId: task.id, round: task.round });
+  const accepted = await tx.approval.findMany({ where: { projectId, gate: 'ajuda', decision: 'aprovado' } });
+  return {
+    guide: (design && RunOutput.design.parse(design.output).guide) ?? null,
+    checks: (tests && RunOutput.testes.parse(tests.output).checks) ?? [],
+    accepted: accepted.flatMap((a) => Problem.parse(a.data).failed),
+  };
+}
 
 const deadline = () => new Date(Date.now() - config.leaseMs);
 

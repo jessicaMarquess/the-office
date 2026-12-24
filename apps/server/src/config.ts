@@ -43,6 +43,10 @@ export const config = {
   agentNetwork: process.env.AGENT_NETWORK ?? 'office-agentes',
   /** Só para testes: roda este comando no lugar do container. */
   agentCommand: JSON.parse(process.env.AGENT_COMMAND ?? 'null') as string[] | null,
+  /** Só para testes: roda os passos do Waldisney com este comando no lugar do container. */
+  testCommand: JSON.parse(process.env.TEST_COMMAND ?? 'null') as string[] | null,
+  /** Limite de cada passo do Waldisney. */
+  testTimeoutMs: n('TEST_TIMEOUT_MS', 300_000),
   fakeStepMs: n('FAKE_STEP_MS', 3500),
   /** Resultado por rodada, ex.: {"revisao:api":[false]} reprova só a primeira. */
   fakeScript: JSON.parse(process.env.FAKE_SCRIPT ?? '{"revisao:api":[false]}') as Record<string, boolean[]>,

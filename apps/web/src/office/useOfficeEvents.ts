@@ -29,7 +29,7 @@ export async function buscarRepos(): Promise<string[] | null> {
 const AO_VIVO = {
   fake: 'Ao vivo. As etapas e aprovações são reais, mas o trabalho ainda é de mentira: nenhuma IA está rodando.',
   claude:
-    'Ao vivo. Neuza e Creusa usam o Claude de verdade. Testes e revisão ainda são simulados.',
+    'Ao vivo. A equipe usa o Claude de verdade, e o Waldisney roda os testes do projeto.',
 };
 
 export function useOfficeEvents(cena: RefObject<Cena | null>) {

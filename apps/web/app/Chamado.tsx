@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import type {
   AgentId,
   Changes,
+  Check,
   Decision,
   Project,
 } from '../../../packages/contracts/src';
@@ -112,14 +113,31 @@ export default function Chamado({
                   <li key={c}>{c}</li>
                 ))}
               </ul>
-              <h4>Arquivos que pode criar ou mudar</h4>
-              <p className="arquivos">
-                {t.paths.map((p) => (
-                  <code key={p}>{p}</code>
-                ))}
-              </p>
+              {t.agent === 'design' ? (
+                <small>Escreve um guia visual. Não muda arquivos.</small>
+              ) : (
+                <>
+                  <h4>Arquivos que pode criar ou mudar</h4>
+                  <p className="arquivos">
+                    {t.paths.map((p) => (
+                      <code key={p}>{p}</code>
+                    ))}
+                  </p>
+                </>
+              )}
             </article>
           ))}
+          {!!a.warnings?.length && (
+            <article className="pendencias">
+              <h3>Você mandou seguir assim mesmo</h3>
+              <ul>
+                {a.warnings.map((w, i) => (
+                  <li key={i}>{w}</li>
+                ))}
+              </ul>
+            </article>
+          )}
+          {!!a.checks?.length && <Verificacoes lista={a.checks} />}
           {a.changes && <Mudancas mudancas={a.changes} />}
           {a.gate === 'merge' && projeto.folder && (
             <article>
@@ -193,28 +211,63 @@ export default function Chamado({
             >
               {ajuda ? 'Tentar de novo' : 'Pedir ajuste'}
             </button>
-            {!ajuda && (
+            {(!ajuda || a.canAccept) && (
               <button
                 type="button"
-                className="sim"
+                className={ajuda ? '' : 'sim'}
                 // Com um ajuste escrito, aprovar jogaria o texto fora.
                 disabled={ocupado || ouvindo || !!texto.trim()}
                 onClick={() => enviar({ decision: 'aprovado' })}
               >
-                {a.gate === 'plano'
-                  ? 'Aprovar o plano'
-                  : projeto.repo
-                    ? 'Aprovar e criar a branch'
-                    : 'Aprovar o merge'}
+                {ajuda
+                  ? 'Seguir assim mesmo'
+                  : a.gate === 'plano'
+                    ? 'Aprovar o plano'
+                    : projeto.repo
+                      ? 'Aprovar e criar a branch'
+                      : 'Aprovar o merge'}
               </button>
             )}
           </form>
-          {!ajuda && texto.trim() && (
-            <small>Para aprovar, apague o ajuste que você escreveu.</small>
+          {ajuda && a.canAccept && !texto.trim() && (
+            <small>
+              Seguir assim mesmo deixa o problema como está. Ele volta a
+              aparecer antes da entrega.
+            </small>
+          )}
+          {(!ajuda || a.canAccept) && texto.trim() && (
+            <small>
+              Para {ajuda ? 'seguir assim mesmo' : 'aprovar'}, apague o que você
+              escreveu.
+            </small>
           )}
         </footer>
       </dialog>
     </>
+  );
+}
+
+const SITUACAO: Record<Check['status'], string> = {
+  passou: 'Passou',
+  falhou: 'Falhou',
+  'ja-falhava': 'Já falhava antes',
+  'nao-verificado': 'Não verificado',
+};
+
+function Verificacoes({ lista }: { lista: Check[] }) {
+  return (
+    <article>
+      <h3>O que o Waldisney testou</h3>
+      <ul className="verificacoes">
+        {lista.map((c) => (
+          <li key={c.name}>
+            <b>{c.name}</b>
+            <span className={c.status}>{SITUACAO[c.status]}</span>
+            {c.detail && <small>{c.detail}</small>}
+          </li>
+        ))}
+      </ul>
+    </article>
   );
 }
 
