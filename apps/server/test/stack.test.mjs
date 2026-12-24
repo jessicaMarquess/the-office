@@ -38,7 +38,7 @@ const chamadas = (etapa) => readFileSync(join(raiz, 'diario.jsonl'), 'utf8').tri
 const aprova = async (id, g) => s.decide((await s.until(id, gate(g), g)).approval.id, OK);
 
 const scripts = { dev: 'true', typecheck: 'true', test: 'test -f src/a.ts', build: 'true' };
-const base = (mais = {}) => JSON.stringify({ name: 'app', private: true, scripts, dependencies: { react: '^1.2.3' }, ...mais });
+const base = (mais = {}) => JSON.stringify({ name: 'app', private: true, scripts, dependencies: { react: '1.2.3' }, ...mais });
 const novo = { paths: ['**'], semIndex: true, pacotes: ['react'], voltas: [{ 'package.json': base(), 'src/a.ts': 'a' }] };
 
 test('plano com stack vira base com o lockfile do servidor no mesmo commit', async () => {
@@ -52,10 +52,10 @@ test('plano com stack vira base com o lockfile do servidor no mesmo commit', asy
   assert.deepEqual(m.approval.checks.map((c) => `${c.name}:${c.status}`), ['typecheck:passou', 'test:passou', 'build:passou']);
   const [codigo] = chamadas('codigo');
   assert.deepEqual(codigo.biblioteca, ['react']);
-  assert.match(codigo.prompt, /- react \^1\.2\.3: Precisa/);
+  assert.match(codigo.prompt, /- react 1\.2\.3: Precisa/);
   assert.match(codigo.system, /projeto Node com TypeScript/);
   // A Zuleide sabe dos pacotes e não lê o lockfile.
-  assert.match(chamadas('revisao')[0].prompt, /react \^1\.2\.3/);
+  assert.match(chamadas('revisao')[0].prompt, /react 1\.2\.3/);
   assert.doesNotMatch(chamadas('revisao')[0].prompt, /gerado para/);
   assert.equal(m.runCommand, null);
   await s.decide(m.approval.id, OK);
@@ -75,7 +75,7 @@ test('pacote que não existe volta para a Neuza', async () => {
 });
 
 test('recusa volta para a Creusa na mesma execução, com o trabalho dela na pasta', async () => {
-  await liga({ ...novo, voltas: [{ 'package.json': base({ dependencies: { react: '^1.2.3', intruso: '1.0.0' } }), 'src/a.ts': 'a' }, { 'package.json': base() }] });
+  await liga({ ...novo, voltas: [{ 'package.json': base({ dependencies: { react: '1.2.3', intruso: '1.0.0' } }), 'src/a.ts': 'a' }, { 'package.json': base() }] });
   const { id } = await s.create();
   await aprova(id, 'plano');
   const p = await s.until(id, gate('merge'), 'merge');
@@ -102,6 +102,20 @@ test('projeto novo com pacotes e sem teste é reprovado', async () => {
   const { id } = await s.create();
   await aprova(id, 'plano');
   assert.match((await s.until(id, gate('ajuda'), 'ajuda')).approval.summary, /base do projeto está incompleta.*test/s);
+});
+
+test('projeto novo com package.json e sem pacotes também precisa da base completa', async () => {
+  await liga({ ...novo, pacotes: undefined, voltas: [{ 'package.json': JSON.stringify({ scripts: { test: 'true' } }) }] }, { MAX_TRIES: '1' });
+  const { id } = await s.create();
+  await aprova(id, 'plano');
+  assert.match((await s.until(id, gate('ajuda'), 'ajuda')).approval.summary, /Falta no package\.json da raiz: typecheck, build/);
+});
+
+test('pacote sem versão que combine volta para a Neuza', async () => {
+  await liga({ ...novo, pacotes: ['nao-combina-x', 'react'], pacotes2: ['react'] });
+  const { id } = await s.create();
+  await s.until(id, gate('plano'), 'plano');
+  assert.match(chamadas('plano')[1].prompt, /Nenhuma versão[\s\S]*nao-combina-x/);
 });
 
 test('pacote aprovado entra em projeto existente com o gerenciador dele; sem lockfile, a Neuza replaneja', async () => {
@@ -162,16 +176,18 @@ test('cada tentativa de burlar o instalador tem um motivo', () => {
   };
   const com = (dependencies, mais = {}) => ({ 'package.json': { ...velho, dependencies: { ...velho.dependencies, ...dependencies }, ...mais } });
   const passa = [
-    com({ react: '^1.2.3', '@a/b': '~2.0.0' }), com({ '@types/react': '^19.0.0', '@types/a__b': '1.0.0' }),
+    com({ react: '1.2.3', '@a/b': '2.0.0' }), com({ '@types/react': '^19.0.0', '@types/a__b': '1.0.0' }),
     com({ interno: 'workspace:*' }, { name: 'interno' }), com({}, { peerDependencies: { velho: '>=2' } }),
     { 'apps/web/package.json': { dependencies: { velho: '^3.0.0' }, scripts: { build: 'x', prebuild: 'y' } } },
+    { 'pnpm-workspace.yaml': "packages: ['apps/*', packages/*]\n" },
     { 'pnpm-workspace.yaml': '# pastas\npackages:\n  - apps/*\n  - "packages/*"\n' },
   ];
   for (const arquivos of passa) assert.deepEqual(ve(arquivos), [], JSON.stringify(arquivos));
   for (const [arquivos, motivo] of [
     [com({ intruso: '1.0.0' }), /intruso não está nos pacotes aprovados/],
     [com({ '@types/intruso': '1.0.0' }), /não está nos pacotes aprovados/],
-    [com({ react: '^1.0.0' }), /versão aprovada, "\^1\.2\.3"/],
+    [com({ react: '1.0.0' }), /versão aprovada, "1\.2\.3"/], [com({ react: '^1.2.3' }), /sem \^/], [com({ react: '~1.2.3' }), /sem \^/],
+    [{ 'apps/web/package.json': { dependencies: { deles: 'github:a/b' } } }, /não pode mudar|registro/], [com({}, { devDependencies: { deles: 'github:a/b' } }), /não pode mudar|registro/],
     [com({ velho: '^2.0.0' }), /versão de velho não pode mudar/],
     ...['npm:mau@1.2.3', 'git+https://x.y/z', 'file:../x', 'mau/react', 'https://x.y/r.tgz', 'link:/etc', 'latest', '1.tgz'].map((v) => [com({ react: v }), /precisa vir do registro/]),
     [com({}, { optionalDependencies: { intruso: '1' } }), /intruso/],
@@ -186,6 +202,7 @@ test('cada tentativa de burlar o instalador tem um motivo', () => {
     [{ '.npmrc': 'registry=x' }, /manda no instalador/], [{ 'apps/web/.npmrc': 'x' }, /manda no instalador/], [{ '.pnpmfile.cjs': 'x' }, /manda no instalador/],
     [{ 'pnpm-lock.yaml': 'x' }, /gerado pelo servidor/], [{ 'yarn.lock': 'x' }, /gerado pelo servidor/],
     [{ 'pnpm-workspace.yaml': 'packages:\n  - apps/*\nonlyBuiltDependencies:\n  - x\n' }, /só a lista/],
+    [{ 'pnpm-workspace.yaml': "packages: ['../fora']\n" }, /só a lista/], [{ 'pnpm-workspace.yaml': 'packages: [a, {b: c}]\n' }, /só a lista/],
     [{ 'pnpm-workspace.yaml': 'packages:\n  - ../fora\n' }, /só a lista/],
   ]) assert.match(ve(arquivos).join('\n'), motivo, JSON.stringify(arquivos));
 });
@@ -197,6 +214,9 @@ test('versões: combina os pedidos entre pacotes, respeita o projeto e avisa o q
     login: { 'dist-tags': { latest: '1.7.0' }, versions: { '1.7.0': v({ peerDependencies: { orm: '^6.0.0 || ^7.0.0', tela: '*' } }) } },
     rotas: { 'dist-tags': { latest: '7.0.0' }, versions: { '6.4.0': v({ peerDependencies: { tela: '>=16' } }), '7.0.0': v({ peerDependencies: { tela: '>=19' } }) } },
     futuro: { 'dist-tags': { latest: '3.0.0' }, versions: { '1.0.0': v(), '2.0.0': v({ deprecated: 'não use' }), '3.0.0': v({ engines: { node: '>=99' } }) } },
+    so99: { 'dist-tags': { latest: '1.0.0' }, versions: { '1.0.0': v({ engines: { node: '>=99' } }) } },
+    briga: { 'dist-tags': { latest: '1.0.0' }, versions: { '1.0.0': v({ peerDependencies: { futuro: '^9.0.0' } }) } },
+    opcional: { 'dist-tags': { latest: '1.0.0' }, versions: { '1.0.0': v({ peerDependencies: { futuro: '^9.0.0' }, peerDependenciesMeta: { futuro: { optional: true } } }) } },
     '@types/node': { 'dist-tags': { latest: '99.0.0' }, versions: { [`${process.versions.node.split('.')[0]}.1.0`]: v(), '99.0.0': v() } },
   };
   const http = createServer((q, r) => { const d = docs[decodeURIComponent(q.url.slice(1))]; r.writeHead(d ? 200 : 404).end(JSON.stringify(d ?? {})); });
@@ -206,7 +226,8 @@ test('versões: combina os pedidos entre pacotes, respeita o projeto e avisa o q
       env: { PATH: process.env.PATH, NODE_NO_WARNINGS: '1', REGISTRY_URL: `http://127.0.0.1:${http.address().port}` },
     })).stdout);
     const node = `${process.versions.node.split('.')[0]}.1.0`;
-    assert.deepEqual(await pergunta({}), { orm: '7.10.1', login: '1.7.0', rotas: '7.0.0', futuro: '1.0.0', '@types/node': node, nada: null });
+    assert.deepEqual(await pergunta({}), { orm: '7.10.1', login: '1.7.0', rotas: '7.0.0', futuro: '1.0.0', so99: 'incompativel', briga: 'incompativel', opcional: '1.0.0', '@types/node': node, nada: null });
     assert.equal((await pergunta({ tela: '^18.2.0', interno: 'workspace:*' })).rotas, '6.4.0');
+    assert.equal((await pergunta({ tela: '^15.0.0' })).rotas, 'incompativel');
   } finally { http.close(); }
 });

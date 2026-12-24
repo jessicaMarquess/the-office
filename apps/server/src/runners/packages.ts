@@ -48,6 +48,8 @@ const typesOf = (name: string) => '@types/' + name.replace(/^@/, '').replace('/'
 /** Faixa de versão do registro. Endereço, pasta, apelido e arquivo ficam de fora. */
 const fromRegistry = (spec: string) => /^[\dv^~<>=*]/.test(spec) && !/[:/\\]|\.(tgz|tar(\.gz)?)$/i.test(spec);
 
+const isFolder = (item: string) => /^(['"]?)!?[\w@.*/-]+\1$/.test(item.trim()) && !item.includes('..');
+
 /** O `pnpm-workspace.yaml` sem a lista de pastas: o que sobrar não pode mudar. */
 function settings(yaml = ''): string {
   let list = false;
@@ -56,7 +58,10 @@ function settings(yaml = ''): string {
     .filter((line) => {
       if (/^\s*(#.*)?$/.test(line)) return false;
       if (/^packages:\s*$/.test(line)) return !(list = true);
-      if (list && /^\s*-\s+(['"]?)!?[\w@.*/-]+\1\s*$/.test(line) && !line.includes('..')) return false;
+      const inline = /^packages:\s*\[(.*)\]\s*$/.exec(line)?.[1];
+      if (inline !== undefined && inline.split(',').every(isFolder)) return (list = false);
+      const item = /^\s*-\s+(.*)$/.exec(line)?.[1];
+      if (list && item !== undefined && isFolder(item)) return false;
       list = false;
       return true;
     })
@@ -92,14 +97,17 @@ export function problems({ before, after, changed }: Manifests, approved: NewPac
     for (const field of FIELDS) {
       const list = strings(now[field]);
       if (!list) found.push(`${path}: "${field}" precisa ter só textos`);
+      const had = strings(old[field]) ?? {};
       for (const [name, spec] of Object.entries(list ?? {})) {
-        if (known.get(name)?.has(spec)) continue;
+        if (had[name] === spec) continue;
+        // Já usado em outra parte do projeto. Endereço e pasta não: ali podem apontar para outro lugar.
+        if (known.get(name)?.has(spec) && (fromRegistry(spec) || spec.startsWith('catalog:'))) continue;
         if (spec.startsWith('workspace:') && local.has(name)) continue;
         const version = allowed.get(name);
         if (!version && !types.has(name) && !(field === 'peerDependencies' && known.has(name)))
           found.push(known.has(name) ? `${path}: a versão de ${name} não pode mudar` : `${path}: ${name} não está nos pacotes aprovados`);
         else if (!fromRegistry(spec)) found.push(`${path}: ${name} precisa vir do registro do npm, e não de "${spec.slice(0, 80)}"`);
-        else if (version && field !== 'peerDependencies' && spec.replace(/^[\^~]/, '') !== version) found.push(`${path}: use ${name} na versão aprovada, "^${version}"`);
+        else if (version && field !== 'peerDependencies' && spec !== version) found.push(`${path}: use ${name} na versão aprovada, "${version}", sem ^ nem ~`);
       }
     }
   }
@@ -153,7 +161,8 @@ export async function lockDependencies(folder: string, input: { runId: string; i
   return lock;
 }
 
-/** A versão que combina de cada pacote, ou `null` se ele não existe no npm. */
+/** A versão que combina de cada pacote. `null`: não existe no npm. `INCOMPATIBLE`: existe, mas nenhuma serve aqui. */
+export const INCOMPATIBLE = 'incompativel';
 export async function findVersions(runId: string, names: string[], known: Map<string, Set<string>>, signal: AbortSignal): Promise<Map<string, string | null>> {
   const fixed = Object.fromEntries([...known].map(([name, specs]) => [name, [...specs][0]!]));
   const dir = await scratch(runId, 'versoes', {});

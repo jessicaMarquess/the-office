@@ -10,7 +10,7 @@ import { config } from '../config.js';
 import { changes, clearTests, commit, diff, isSecret, prepare, savedManifests } from '../workspace.js';
 import { clearContainers, docker, locked, removeContainer } from './docker.js';
 import { NeedsHelp } from './errors.js';
-import { findVersions, knownPackages, library, lockDependencies, NPM_LOCK, PNPM_LOCK, Refused } from './packages.js';
+import { findVersions, INCOMPATIBLE, knownPackages, library, lockDependencies, NPM_LOCK, PNPM_LOCK, Refused } from './packages.js';
 import { codePrompt, designPrompt, planPrompt, type Prompt, reviewPrompt } from './prompts.js';
 import type { AgentRunner, RunContext, RunInput } from './runner.js';
 
@@ -128,6 +128,8 @@ export class ClaudeRunner implements AgentRunner {
     const versions = await findVersions(input.runId, wanted.map((p) => p.name), known, ctx.signal);
     const missing = wanted.filter((p) => !versions.get(p.name)).map((p) => p.name);
     if (missing.length) throw new Error(`Estes pacotes não existem no npm: ${missing.join(', ')}`);
+    const clash = wanted.filter((p) => versions.get(p.name) === INCOMPATIBLE).map((p) => p.name);
+    if (clash.length) throw new Error(`Nenhuma versão destes pacotes combina com os outros ou com o projeto. Troque ou tire: ${clash.join(', ')}`);
     return { ...plan, packages: wanted.map((p) => ({ ...p, version: versions.get(p.name)! })) };
   }
 

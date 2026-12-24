@@ -1,5 +1,6 @@
 // Pergunta ao registro do npm quais pacotes existem e escolhe versões que combinam entre si.
-// Roda no container com internet, sem nenhum código de projeto. Entrada: {"names": [], "fixed": {nome: versão do projeto}}.
+// Roda no container com internet, sem nenhum código de projeto. Responde a versão, `null` (não existe) ou
+// "incompativel" (nenhuma serve). Entrada: {"names": [], "fixed": {nome: versão do projeto}}.
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 
@@ -11,7 +12,7 @@ type Semver = {
   prerelease(version: string): unknown;
   major(version: string): number;
 };
-type Version = { peerDependencies?: Record<string, string>; engines?: { node?: string }; deprecated?: unknown };
+type Version = { peerDependenciesMeta?: Record<string, { optional?: boolean }>; peerDependencies?: Record<string, string>; engines?: { node?: string }; deprecated?: unknown };
 type Doc = { 'dist-tags'?: Record<string, string>; versions?: Record<string, Version> };
 
 const semver = createRequire(join(dirname(process.execPath), '../lib/node_modules/npm/package.json'))('semver') as Semver;
@@ -53,11 +54,11 @@ async function load(name: string): Promise<void> {
     );
   });
   versions.set(name, all);
-  options.set(name, good.length ? good.sort(semver.rcompare) : [latest]);
+  options.set(name, good.sort(semver.rcompare));
 }
 await Promise.all(names.map(load));
 
-const chosen = new Map([...options].map(([name, list]) => [name, list[0]!]));
+const chosen = new Map([...options].filter(([, list]) => list.length).map(([name, list]) => [name, list[0]!]));
 const peers = (name: string, version: string) => Object.entries(versions.get(name)![version]!.peerDependencies ?? {}).filter(([peer]) => chosen.has(peer));
 
 /** Quando um pacote pede outro da lista em versão diferente, troca primeiro o que foi pedido e, se não der, quem pediu. */
@@ -75,4 +76,12 @@ function adjust(): boolean {
 }
 for (let i = 0; i < 50 && adjust(); i++);
 
-console.log(JSON.stringify(Object.fromEntries(names.map((name) => [name, chosen.get(name) ?? null]))));
+/** O que sobrou sem acordo. Pedido opcional não impede o uso. */
+const clash = (name: string, version: string) =>
+  peers(name, version).some(([peer, range]) => !versions.get(name)![version]!.peerDependenciesMeta?.[peer]?.optional && !semver.satisfies(chosen.get(peer)!, range));
+const answer = (name: string) => {
+  if (!options.has(name)) return null;
+  const version = chosen.get(name);
+  return !version || clash(name, version) ? 'incompativel' : version;
+};
+console.log(JSON.stringify(Object.fromEntries(names.map((name) => [name, answer(name)]))));

@@ -7,7 +7,7 @@ const args = process.argv.slice(2);
 if (process.env.DEMORA_LOCK && args.includes('--lockfile-only')) await new Promise((r) => setTimeout(r, Number(process.env.DEMORA_LOCK)));
 if (args[1] === '/app/src/versions.ts') {
   const { names } = JSON.parse(args[2]);
-  console.log(JSON.stringify(Object.fromEntries(names.map((n) => [n, n.startsWith('nao-existe') ? null : '1.2.3']))));
+  console.log(JSON.stringify(Object.fromEntries(names.map((n) => [n, n.startsWith('nao-existe') ? null : n.startsWith('nao-combina') ? 'incompativel' : '1.2.3']))));
   process.exit(0);
 }
 if (args.includes('--lockfile-only') || args.includes('--package-lock-only')) {

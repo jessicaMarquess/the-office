@@ -74,7 +74,7 @@ Diga a stack no pedido ou nos anexos. Sem isso, página simples sai em HTML, CSS
 ### O que o Waldisney testa
 
 - **Projeto Node:** precisa de `package.json` e `package-lock.json` ou `pnpm-lock.yaml` na raiz, com commit. Ele roda, se existirem, `lint`, `typecheck`, `check`, `test` e `build`.
-- **Projeto novo com pacotes:** faltar `typecheck`, `test` ou `build` reprova.
+- **Projeto Node novo:** faltar `typecheck`, `test` ou `build` reprova.
 - **Página estática:** confere o `index.html`, os caminhos locais e a sintaxe dos arquivos JavaScript.
 - **Falhou?** Em projeto existente, ele roda o mesmo passo no commit de partida. Se lá já falhava, avisa e não culpa a Creusa.
 - **Fora do alcance:** outras linguagens e testes que precisam de internet, banco ou navegador. Também não roda scripts de instalação dos pacotes. O que não deu para testar aparece como "não verificado", nunca como aprovado.

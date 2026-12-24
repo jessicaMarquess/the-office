@@ -11,7 +11,7 @@ import type { AgentRunner, RunContext, RunInput } from './runner.js';
 import { type Command, type Outcome, reason, runStep } from './sandbox.js';
 
 const SCRIPTS = ['lint', 'typecheck', 'check', 'test', 'build'];
-/** Projeto novo com pacotes precisa entregar estes. */
+/** Projeto Node novo precisa entregar estes. */
 const REQUIRED = ['typecheck', 'test', 'build'];
 const INSTALL = 'dependências';
 /** Só isto chega ao container com internet. Nada de `.npmrc` nem `.pnpmfile.cjs`, que mandam no instalador. */
@@ -48,7 +48,7 @@ export class TestRunner implements AgentRunner {
     const add = (name: string, status: Check['status'], detail?: string, failure?: string) => checks.push({ name, status, detail: detail?.slice(0, 300), failure });
     const now = await testCopy(folder, input.runId, 'atual');
     const plan = await planFor(now, !input.repo);
-    const missing = !input.repo && input.packages.length ? REQUIRED.filter((name) => !plan.steps.some((s) => s.name === name)) : [];
+    const missing = !input.repo && (input.packages.length || now.files.includes('package.json')) ? REQUIRED.filter((name) => !plan.steps.some((s) => s.name === name)) : [];
     if (missing.length) {
       const text = now.files.includes('package.json') ? `Falta no package.json da raiz: ${missing.join(', ')}` : 'Falta o package.json na raiz';
       const failure = fingerprint('base', text);
