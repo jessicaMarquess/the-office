@@ -127,6 +127,35 @@ export default function Chamado({
               )}
             </article>
           ))}
+          {!!a.plan?.packages?.length && (
+            <article>
+              <h3>Pacotes novos</h3>
+              <small>Aprovar o plano libera a instalação só destes.</small>
+              <ul className="pacotes">
+                {a.plan.packages.map((p) => (
+                  <li key={p.name}>
+                    <code>
+                      {p.name} {p.version}
+                    </code>
+                    <small>{p.reason}</small>
+                  </li>
+                ))}
+              </ul>
+            </article>
+          )}
+          {!!a.plan?.nextSteps?.length && (
+            <article>
+              <h3>Fica para os próximos pedidos</h3>
+              <ol>
+                {a.plan.nextSteps.map((passo) => (
+                  <li key={passo}>{passo}</li>
+                ))}
+              </ol>
+              <small>
+                Depois da entrega, peça cada um em “Um que já existe”.
+              </small>
+            </article>
+          )}
           {!!a.warnings?.length && (
             <article className="pendencias">
               <h3>Você mandou seguir assim mesmo</h3>

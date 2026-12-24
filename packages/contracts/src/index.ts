@@ -71,6 +71,12 @@ export const PlanTask = z.object({
   acceptance: z.array(short).min(1).max(8),
   paths: z.array(safePath).min(1).max(20),
 });
+/** Pacote novo no projeto. A versão é anotada pelo servidor, depois de conferir no npm. */
+export const NewPackage = z.object({
+  name: z.string().max(214).regex(/^(@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/),
+  reason: short,
+  version: z.string().max(60).optional(),
+});
 const inside = (a: string, b: string) => a === b || a.startsWith(b.replace(/[/*]+$/, '') + '/');
 export const Plan = z
   .object({
@@ -79,6 +85,10 @@ export const Plan = z
     summary: z.string().trim().min(1).max(600),
     attachmentNotes: z.array(z.string().trim().min(1).max(600)).min(1).max(MAX_ATTACHMENTS).optional(),
     tasks: z.array(PlanTask).min(1).max(8),
+    /** Aprovar o plano aprova só estes. */
+    packages: z.array(NewPackage).max(40).optional(),
+    /** O que ficou para pedidos seguintes. */
+    nextSteps: z.array(short).max(8).optional(),
   })
   .superRefine(({ tasks }, ctx) => {
     if (new Set(tasks.map((t) => t.key)).size < tasks.length) ctx.addIssue('duas tarefas com a mesma key');
@@ -163,6 +173,8 @@ export const Project = z.object({
   /** Projeto que já existia, a branch criada nele na entrega e quantos arquivos sem commit ficaram de fora. */
   repo: z.string().nullable(),
   branch: z.string().nullable(),
+  /** Como rodar no computador, quando a entrega é um projeto novo com pacotes. */
+  runCommand: z.string().nullable(),
   skipped: z.number().int().nonnegative(),
   spentUsd: z.number(),
   budgetUsd: z.number(),
@@ -180,6 +192,7 @@ export type ProjectStatus = z.infer<typeof ProjectStatus>;
 export type RunKind = z.infer<typeof RunKind>;
 export type Gate = z.infer<typeof Gate>;
 export type Plan = z.infer<typeof Plan>;
+export type NewPackage = z.infer<typeof NewPackage>;
 export type PlanTask = z.infer<typeof PlanTask>;
 export type Approval = z.infer<typeof Approval>;
 export type Decision = z.infer<typeof Decision>;

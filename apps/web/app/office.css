@@ -582,6 +582,38 @@ h2 {
 .modal .mudancas {
   margin-top: 10px;
 }
+.modal .pacotes {
+  margin: 10px 0 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 8px;
+}
+.pacotes li {
+  display: grid;
+  gap: 2px;
+  overflow-wrap: anywhere;
+}
+.pacotes code {
+  font-size: 14px;
+  font-weight: 600;
+}
+.modal article ol {
+  margin: 8px 0;
+  padding-left: 22px;
+}
+.alcance summary {
+  min-height: 44px;
+  display: list-item;
+  align-content: center;
+  cursor: pointer;
+  font-weight: 600;
+}
+.alcance p {
+  margin: 0 0 8px;
+  font-size: 15px;
+  line-height: 1.45;
+}
 /* Situação sempre escrita: a cor só reforça. */
 .modal .verificacoes {
   margin-top: 10px;

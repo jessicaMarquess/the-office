@@ -12,7 +12,7 @@
 | T08 Projetos existentes | Claude | Codex | T05 com o teste real | revisada pelo Codex, 7 pontos corrigidos, testada com a API real |
 | T09 Referências no pedido (Whimsical, prints e textos) | Codex | Claude | T08 | pronta, revisada pelo Claude, testada com imagens reais do Projeto XYZ |
 | T10 Pedido em modal e ditado por voz | Claude | Codex | T08 | revisada pelo Codex, 1 ponto corrigido, falta testar com o microfone |
-| T11 Projeto novo com a stack pedida | Claude | Codex | T07 | ficha pronta |
+| T11 Projeto novo com a stack pedida | Claude | Codex | T07 | implementada, falta a revisão e o teste real |
 
 Ordem sugerida: T11, prova da T06 e T06. Falta o teste da Jessica com o microfone (T10).
 

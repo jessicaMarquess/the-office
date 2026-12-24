@@ -46,6 +46,15 @@ export default function Pedido({
                 <Pasta caminho={`git merge ${projeto.branch}`} />
               </>
             )}
+            {projeto.runCommand && (
+              <>
+                <small>
+                  Para ligar, cole no terminal do Ubuntu. O README do projeto
+                  explica o resto:
+                </small>
+                <Pasta caminho={projeto.runCommand} />
+              </>
+            )}
             <Gasto projeto={projeto} />
           </section>
         )}

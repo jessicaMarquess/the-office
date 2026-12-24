@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { access, lstat, mkdir, readdir, realpath, rename, rm } from 'node:fs/promises';
+import { access, lstat, mkdir, readdir, realpath, rename, rm, writeFile } from 'node:fs/promises';
 import { basename, dirname, join, relative } from 'node:path';
 import { promisify } from 'node:util';
 import { BadRequestException } from '@nestjs/common';
@@ -150,12 +150,39 @@ async function stage(folder: string, dir: string, kept: { line: string; path: st
   return { changed: (await git(folder, ['diff-index', '--cached', '--name-only', '--no-renames', '-z', BRANCH], dir)).split('\0').filter(Boolean) };
 }
 
+/** Mandam na instalação: o que cada pacote pede, de onde vem e o que roda. */
+const MANIFEST = /(^|\/)(package\.json|pnpm-workspace\.yaml|package-lock\.json|npm-shrinkwrap\.json|pnpm-lock\.yaml|yarn\.lock|bun\.lockb?|\.npmrc|\.pnpmfile\.[cm]?js)$/;
+export type Manifests = { before: Map<string, string>; after: Map<string, string>; changed: string[] };
+
+/** Os manifestos do último commit. Links ficam de fora: o conteúdo deles é só um caminho. */
+export async function savedManifests(folder: string): Promise<Map<string, string>> {
+  const rows = (await git(folder, ['ls-tree', '-r', '-z', BRANCH])).split('\0').filter((row) => row.startsWith('100'));
+  return contents(folder, rows.map((row) => row.slice(row.indexOf('\t') + 1)), BRANCH);
+}
+
+/** Os manifestos antes e depois do que está na pasta de trabalho, ainda sem commit. */
+export async function workManifests(folder: string, isRepo: boolean): Promise<Manifests> {
+  const dir = workDir(folder);
+  await inspect(dir);
+  const kept = isRepo ? await protectedEntries(folder) : [];
+  const { changed } = await stage(folder, dir, kept);
+  const hidden = new Set(kept.map((k) => k.path));
+  const files = (await git(folder, ['ls-files', '-z'], dir)).split('\0').filter((f) => f && !hidden.has(f));
+  return { before: await savedManifests(folder), after: await contents(folder, files, '', dir), changed: changed.filter((f) => MANIFEST.test(f)) };
+}
+
+async function contents(folder: string, files: string[], ref: string, tree?: string): Promise<Map<string, string>> {
+  const found = new Map<string, string>();
+  for (const file of files) if (MANIFEST.test(file)) found.set(file, await git(folder, ['cat-file', 'blob', `${ref}:${file}`], tree));
+  return found;
+}
+
 /** Grava o que a dev fez, em um commit por execução. */
-export async function commit(folder: string, input: { runId: string; title: string; summary: string; allowed: RegExp[]; repo: Repo | null }): Promise<void> {
+export async function commit(folder: string, input: { runId: string; title: string; summary: string; allowed: RegExp[]; lock: string | null; repo: Repo | null }): Promise<void> {
   const dir = workDir(folder);
   await inspect(dir);
   const { changed } = await stage(folder, dir, input.repo ? await protectedEntries(folder) : []);
-  const outside = changed.filter((f) => !input.allowed.some((r) => r.test(f)) || (input.repo && isSecret(f)));
+  const outside = changed.filter((f) => f !== input.lock && (!input.allowed.some((r) => r.test(f)) || isSecret(f)));
   if (outside.length) throw new Error(`Mexeu fora do combinado: ${outside.slice(0, 5).join(', ')}`);
   const tree = (await git(folder, ['write-tree'], dir)).trim();
   if (!(await git(folder, ['ls-tree', tree])).trim()) throw new Error('Nenhum arquivo foi criado');
@@ -176,11 +203,14 @@ export async function changes(folder: string): Promise<Changes> {
   return { total: files.length, files: files.slice(0, 100) };
 }
 
+/** O servidor gera os lockfiles: são enormes e não têm o que revisar. */
+const NO_LOCKS = ['--', '.', ...['pnpm-lock.yaml', 'package-lock.json'].map((f) => `:(exclude,glob)**/${f}`)];
+
 /** O diff inteiro ou, se passar do limite, a lista completa de arquivos. Protegidos nunca mudam, então nunca aparecem aqui. */
 export async function diff(folder: string, maxBytes: number): Promise<string | { files: string[] }> {
-  const text = await git(folder, ['diff', '--no-color', '--no-renames', '--no-ext-diff', '--no-textconv', 'main', BRANCH]);
+  const text = await git(folder, ['diff', '--no-color', '--no-renames', '--no-ext-diff', '--no-textconv', 'main', BRANCH, ...NO_LOCKS]);
   if (Buffer.byteLength(text) <= maxBytes) return text;
-  return { files: (await git(folder, ['diff', '--name-only', '-z', '--no-renames', '--no-ext-diff', 'main', BRANCH])).split('\0').filter(Boolean) };
+  return { files: (await git(folder, ['diff', '--name-only', '-z', '--no-renames', '--no-ext-diff', 'main', BRANCH, ...NO_LOCKS])).split('\0').filter(Boolean) };
 }
 
 /* ---------- cópias para testar ---------- */
@@ -189,6 +219,18 @@ const testsDir = () => join(config.deliveriesDir, '.trabalho', '.testes');
 /** Pacotes já baixados. Só o container que instala enxerga. */
 export const packageCache = () => join(config.deliveriesDir, '.trabalho', '.pacotes');
 export const clearTests = (runId = '') => rm(join(testsDir(), runId), { recursive: true, force: true });
+
+/** Pasta descartável desta execução, com estes arquivos. */
+export async function scratch(runId: string, name: string, files: Record<string, string>): Promise<string> {
+  const dir = join(testsDir(), runId, name);
+  await rm(dir, { recursive: true, force: true });
+  await mkdir(dir, { recursive: true });
+  for (const [file, text] of Object.entries(files)) {
+    await mkdir(dirname(join(dir, file)), { recursive: true });
+    await writeFile(join(dir, file), text);
+  }
+  return dir;
+}
 
 /** O trabalho atual ou o commit de partida, em uma pasta descartável, sem segredos, links nem submódulos. */
 export async function testCopy(folder: string, runId: string, which: 'atual' | 'base') {
@@ -211,6 +253,20 @@ export async function testCopy(folder: string, runId: string, which: 'atual' | '
 }
 
 /* ---------- entrega ---------- */
+
+const quoted = (path: string) => `'${path.replaceAll("'", `'\\''`)}'`;
+/** Como ligar um projeto novo com pacotes. A equipe nunca roda: isso é com a Jessica. */
+export function runCommand(folder: string): string | null {
+  const dir = finalDir(folder);
+  const has = (file: string) => existsSync(join(dir, file));
+  if (!has('package.json') || !has('pnpm-lock.yaml')) return null;
+  return [
+    `cd ${quoted(dir)}`,
+    ...(has('.env.example') ? ['cp -n .env.example .env'] : []),
+    ...(has('docker-compose.yml') ? ['docker compose up -d'] : []),
+    'pnpm install', 'pnpm dev',
+  ].join(' && ');
+}
 
 /** Leva o trabalho aprovado para a `main`. Repetir não muda nada. */
 export async function deliver(folder: string): Promise<string> {

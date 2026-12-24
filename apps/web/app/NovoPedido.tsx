@@ -163,6 +163,20 @@ export default function NovoPedido({
                 </span>
               </label>
             </fieldset>
+            <details className="alcance" open>
+              <summary>O que a equipe consegue fazer?</summary>
+              <p>
+                <b>Consegue:</b> páginas simples e projetos Node com
+                TypeScript, como React e NestJS. Diga a stack no pedido. Ela
+                instala os pacotes que você aprovar e roda tipos, testes e
+                build.
+              </p>
+              <p>
+                <b>Não consegue:</b> abrir links, publicar, testar com o banco
+                ligado nem usar outras linguagens. Projeto grande sai em
+                etapas, uma por pedido.
+              </p>
+            </details>
             {existente && (
               <div className="qual">
                 <label htmlFor="onde">Qual projeto?</label>
@@ -179,7 +193,7 @@ export default function NovoPedido({
                 </select>
                 <small>
                   O código lido vai para a API da Anthropic e gasta crédito.
-                  Ninguém roda nem testa o projeto: confira antes de juntar.
+                  O Waldisney roda os testes que o projeto já tem.
                 </small>
               </div>
             )}

@@ -8,6 +8,8 @@ type Input = {
   prompt: string;
   schema: Record<string, unknown>;
   references: string[];
+  /** Tem `/pacotes` para consultar. */
+  library: boolean;
   tools: 'nenhuma' | 'referencias' | 'leitura' | 'arquivos';
   /** Expressões regulares dos arquivos que pode alterar. */
   writable: string[];
@@ -36,6 +38,9 @@ function target(args: unknown): string | undefined {
   return typeof value === 'string' ? relative(ROOT, resolve(ROOT, value)) : undefined;
 }
 
+/** O servidor recusa estes: lockfile, o que manda no instalador e segredo. */
+const RESERVED = /(^|\/)(package-lock\.json|npm-shrinkwrap\.json|pnpm-lock\.yaml|yarn\.lock|bun\.lockb?|\.npmrc|\.pnpmfile\.[cm]?js|\.env(?!\.example$)[^/]*)$/i;
+
 /** Barra na hora o que o servidor recusaria depois, para não gastar à toa. */
 const guard: HookCallback = async (event) => {
   if (event.hook_event_name !== 'PreToolUse') return {};
@@ -45,11 +50,12 @@ const guard: HookCallback = async (event) => {
   const writes = event.tool_name === 'Write' || event.tool_name === 'Edit';
   const inside = file === undefined || !(file === '..' || file.startsWith('../'));
   const reference = event.tool_name === 'Read' && input.references.some((name) => file === `../referencias/${name}`);
-  const canWrite = file !== undefined && !/(^|\/)\.git(\/|$)/i.test(file) && writable.some((r) => r.test(file));
-  const ok = reference || (input.tools !== 'referencias' && inside && (!writes || canWrite));
+  const library = input.library && !writes && /^\.\.\/pacotes(\/|$)/.test(file ?? '');
+  const canWrite = file !== undefined && !RESERVED.test(file) && !/(^|\/)\.git(\/|$)/i.test(file) && writable.some((r) => r.test(file));
+  const ok = reference || library || (input.tools !== 'referencias' && inside && (!writes || canWrite));
   if (ok) return {};
   return {
-    hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: 'Fora dos arquivos permitidos nesta tarefa' },
+    hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: 'Fora dos arquivos permitidos nesta tarefa. Lockfile, .npmrc e .env nunca são permitidos' },
   };
 };
 
@@ -59,7 +65,7 @@ try {
     prompt: input.prompt,
     options: {
       cwd: ROOT,
-      additionalDirectories: input.references.length ? ['/referencias'] : [],
+      additionalDirectories: [...(input.references.length ? ['/referencias'] : []), ...(input.library ? ['/pacotes'] : [])],
       model: input.model,
       systemPrompt: input.system,
       tools,

@@ -10,7 +10,7 @@ import { Db } from '../db.js';
 import { EventsService } from '../events.service.js';
 import type { Approval, Prisma, Project as ProjectRow, Run, Task } from '../generated/client.js';
 import { paid, type RunInput } from '../runners/runner.js';
-import { finalDir, freeFolder, openRepo, repoPath, workDir } from '../workspace.js';
+import { finalDir, freeFolder, openRepo, repoPath, runCommand, workDir } from '../workspace.js';
 
 type Tx = Prisma.TransactionClient;
 type Found = Omit<z.infer<typeof Problem>, 'problem'>;
@@ -104,6 +104,7 @@ export class OrchestratorService {
       folder: p.folder && (p.status !== 'concluido' ? workDir(p.folder) : p.repo ? repoPath(p.repo) : finalDir(p.folder)),
       repo: p.repo,
       branch: p.status === 'concluido' ? p.branch : null,
+      runCommand: p.status === 'concluido' && p.folder && !p.repo ? runCommand(p.folder) : null,
       skipped: p.skipped,
       spentUsd: p.spent / 1e6,
       budgetUsd: config.projectBudgetUsd,
@@ -474,12 +475,15 @@ async function spent(tx: Tx, projectId: string): Promise<number> {
 }
 
 /** O que as etapas anteriores deixaram para esta. */
-async function context(tx: Tx, projectId: string, task: Task): Promise<Pick<RunInput, 'guide' | 'checks' | 'accepted'>> {
+async function context(tx: Tx, projectId: string, task: Task): Promise<Pick<RunInput, 'guide' | 'checks' | 'accepted' | 'packages'>> {
   const last = (where: Prisma.RunWhereInput) => tx.run.findFirst({ where: { projectId, status: 'concluida', ...where }, orderBy: { finishedAt: 'desc' } });
   const design = await last({ kind: 'design' });
   const tests = await last({ kind: 'testes', taskId: task.id, round: task.round });
   const accepted = await tx.approval.findMany({ where: { projectId, gate: 'ajuda', decision: 'aprovado' } });
+  const plan = await tx.approval.findFirst({ where: { projectId, gate: 'plano', decision: 'aprovado' }, orderBy: { decidedAt: 'desc' } });
   return {
+    // Só o que ela aprovou: nada escrito depois pelos agentes aumenta a lista.
+    packages: (plan && Plan.parse(plan.data).packages) ?? [],
     guide: (design && RunOutput.design.parse(design.output).guide) ?? null,
     checks: (tests && RunOutput.testes.parse(tests.output).checks) ?? [],
     accepted: accepted.flatMap((a) => Problem.parse(a.data).failed),
