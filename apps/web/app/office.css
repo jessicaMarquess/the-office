@@ -533,6 +533,7 @@ h2 {
   outline-offset: -3px;
 }
 .modal .resumo {
+  white-space: pre-line;
   margin: 0;
   font-size: 17px;
   overflow-wrap: anywhere;
@@ -580,6 +581,33 @@ h2 {
 }
 .modal .mudancas {
   margin-top: 10px;
+}
+/* Situação sempre escrita: a cor só reforça. */
+.modal .verificacoes {
+  margin-top: 10px;
+}
+.verificacoes li {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 0 12px;
+}
+.verificacoes span {
+  font-weight: 600;
+  color: #7a4a00;
+}
+.verificacoes .passou {
+  color: #146043;
+}
+.verificacoes .falhou {
+  color: #a5263f;
+}
+.verificacoes small {
+  grid-column: 1 / -1;
+}
+.verificacoes small,
+.pendencias li {
+  white-space: pre-line;
+  overflow-wrap: anywhere;
 }
 .mudancas li {
   display: flex;

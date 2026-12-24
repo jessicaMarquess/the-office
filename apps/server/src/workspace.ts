@@ -86,8 +86,8 @@ export const isSecret = (path: string) =>
   !/(^|\/)\.env\.example$/i.test(path) && path.split('/').some((part) => SECRET.some((r) => r.test(part)));
 
 /** Segredos, links e submódulos do último commit, no formato que o `update-index` lê de volta. */
-async function protectedEntries(folder: string): Promise<{ line: string; path: string }[]> {
-  return (await git(folder, ['ls-tree', '-r', '-z', BRANCH]))
+async function protectedEntries(folder: string, ref = BRANCH): Promise<{ line: string; path: string }[]> {
+  return (await git(folder, ['ls-tree', '-r', '-z', ref]))
     .split('\0')
     .filter(Boolean)
     .map((line) => ({ line, path: line.slice(line.indexOf('\t') + 1) }))
@@ -175,6 +175,42 @@ export async function changes(folder: string): Promise<Changes> {
   });
   return { total: files.length, files: files.slice(0, 100) };
 }
+
+/** O diff inteiro ou, se passar do limite, a lista completa de arquivos. Protegidos nunca mudam, então nunca aparecem aqui. */
+export async function diff(folder: string, maxBytes: number): Promise<string | { files: string[] }> {
+  const text = await git(folder, ['diff', '--no-color', '--no-renames', '--no-ext-diff', '--no-textconv', 'main', BRANCH]);
+  if (Buffer.byteLength(text) <= maxBytes) return text;
+  return { files: (await git(folder, ['diff', '--name-only', '-z', '--no-renames', '--no-ext-diff', 'main', BRANCH])).split('\0').filter(Boolean) };
+}
+
+/* ---------- cópias para testar ---------- */
+
+const testsDir = () => join(config.deliveriesDir, '.trabalho', '.testes');
+/** Pacotes já baixados. Só o container que instala enxerga. */
+export const packageCache = () => join(config.deliveriesDir, '.trabalho', '.pacotes');
+export const clearTests = (runId = '') => rm(join(testsDir(), runId), { recursive: true, force: true });
+
+/** O trabalho atual ou o commit de partida, em uma pasta descartável, sem segredos, links nem submódulos. */
+export async function testCopy(folder: string, runId: string, which: 'atual' | 'base') {
+  const dir = join(testsDir(), runId, which);
+  const index = join(testsDir(), runId, `${which}.index`);
+  const at = join(finalDir(folder), '.git');
+  const ref = which === 'atual' ? BRANCH : 'main';
+  await mkdir(dir, { recursive: true });
+  await gitAt(at, ['read-tree', ref], { tree: dir, index });
+  const kept = await protectedEntries(folder, ref);
+  if (kept.length) await gitAt(at, ['update-index', '--force-remove', '-z', '--stdin'], { tree: dir, index, stdin: kept.map((k) => k.path + '\0').join('') });
+  const files = (await gitAt(at, ['ls-files', '-z'], { tree: dir, index })).split('\0').filter(Boolean);
+  return {
+    dir,
+    files,
+    /** Põe na pasta só estes arquivos, ou todos. */
+    write: (only?: string[]) =>
+      gitAt(at, ['checkout-index', '-f', ...(only ? ['-z', '--stdin'] : ['-a'])], { tree: dir, index, stdin: only?.map((f) => f + '\0').join('') }),
+  };
+}
+
+/* ---------- entrega ---------- */
 
 /** Leva o trabalho aprovado para a `main`. Repetir não muda nada. */
 export async function deliver(folder: string): Promise<string> {

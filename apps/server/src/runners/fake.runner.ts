@@ -1,25 +1,24 @@
 import { setTimeout as sleep } from 'node:timers/promises';
 import type { NewEvent, Plan } from '@office/contracts';
 import { config } from '../config.js';
-import { type AgentRunner, type RunContext, type RunInput, simulated } from './runner.js';
+import type { AgentRunner, RunContext, RunInput } from './runner.js';
 
 type Step = Pick<NewEvent, 'state' | 'text' | 'speech' | 'file'>;
 
-/** Finge o trabalho com respostas fixas. Sai aos poucos: testes na T04, Claude na T05 e Codex na T06. */
+/** Finge o trabalho com respostas fixas, sem IA e sem gasto. */
 export class FakeRunner implements AgentRunner {
   async run(input: RunInput, ctx: RunContext): Promise<unknown> {
     const steps: Step[] = STEPS[input.kind === 'codigo' ? input.agent : input.kind] ?? [];
-    const sim = simulated(input.engine, input.kind);
     for (const step of steps) {
-      await ctx.emit(sim ? { ...step, text: `${step.text} (simulado)` } : step);
+      await ctx.emit(step);
       await sleep(config.fakeStepMs, undefined, { signal: ctx.signal });
     }
-    const pass = sim || (config.fakeScript[`${input.kind}:${input.task.key}`]?.[input.round - 1] ?? true);
+    const pass = config.fakeScript[`${input.kind}:${input.task.key}`]?.[input.round - 1] ?? true;
     switch (input.kind) {
       case 'plano':
         return plan(input);
       case 'testes':
-        return { ok: pass, summary: pass ? sim ? 'Simulado' : 'Todos os testes passaram' : 'Um teste falhou: o botão não responde' };
+        return { ok: pass, summary: pass ? 'Todos os testes passaram' : 'Um teste falhou: o botão não responde' };
       case 'revisao':
         return pass
           ? { approved: true, issues: [] }

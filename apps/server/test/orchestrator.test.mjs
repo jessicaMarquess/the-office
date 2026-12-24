@@ -57,7 +57,7 @@ test('na terceira tentativa sem passar, para e pede ajuda; com a resposta, conti
   const p = await s.until(id, gate('ajuda'), 'ajuda');
   await wait(300);
   assert.equal(await conta(id, 'codigo', 'telas'), 3);
-  assert.equal((await s.decide(p.approval.id, OK)).status, 400);
+  assert.equal(p.approval.canAccept, true);
   assert.equal((await s.decide(p.approval.id, { decision: 'ajustar', feedback: 'use um link' })).status, 200);
   await s.until(id, gate('merge'), 'merge');
   assert.equal(await conta(id, 'codigo', 'telas'), 4);

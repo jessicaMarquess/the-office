@@ -9,11 +9,11 @@ Um escritório em pixel art onde agentes de IA trabalham de verdade. Você faz u
 | Personagem | Papel | Com `ENGINE=claude` |
 |---|---|---|
 | Neuza | PM: transforma o pedido em plano, tarefas e critérios de aceite | Claude |
-| Adalberto | Design | ainda não participa |
+| Adalberto | Design | Claude: guia visual, só quando o pedido cria ou refaz telas |
 | Creusa | Dev front-end | Claude |
 | Genivaldo | Dev back-end | ainda não participa (será o Codex) |
-| Waldisney | Testes | simulado |
-| Zuleide | Revisão e entrega | revisão simulada, entrega real com Git |
+| Waldisney | Testes | sem IA: roda lint, tipos, testes e build em container |
+| Zuleide | Revisão e entrega | Claude na revisão, Git na entrega |
 
 Gertrude e Robisvaldo, os cachorros, cuidam da moral da equipe.
 
@@ -44,7 +44,7 @@ Cada projeto novo vira uma pasta em `../jesgas-entregas`. A subpasta `.trabalho`
 1. Clique em **Novo projeto**. No modal, escolha entre começar do zero ou mexer em um projeto que já existe e conte o que você quer, escrevendo ou falando.
    Use **Anexar**, arraste os arquivos ou cole uma imagem com **Ctrl+V**. São até 5 arquivos por pedido. Cada PNG, JPEG ou WebP pode ter até 5 MB e 8000 px por lado. Cada `.md` ou `.txt` em UTF-8 pode ter até 100 KB. **Os anexos vão para a API da Anthropic.** A equipe não abre links. Exporte o board do Whimsical em PNG e divida boards grandes por área.
 2. A Neuza apresenta o plano em um modal. Confira as tarefas, os critérios de aceite, os arquivos que podem mudar e o que ela entendeu de cada anexo. Se algo ficou em dúvida, peça um ajuste antes de aprovar.
-3. No fim, o modal volta com os arquivos que mudaram e a pasta para conferir. Só depois da sua aprovação a entrega acontece.
+3. No fim, o modal volta com o resultado dos testes, os arquivos que mudaram e a pasta para conferir. Só depois da sua aprovação a entrega acontece.
 
 Fechar o modal não decide nada nem apaga o texto ou os anexos, e um aviso no painel deixa voltar. Recarregar a página apaga o texto e os anexos do rascunho. A equipe faz um pedido de cada vez.
 
@@ -60,7 +60,15 @@ Precisa de `ENGINE=claude`. Aparecem os repositórios Git que estão ao lado da 
 - Aprovar cria a branch `escritorio/<nome>` no projeto original. A branch aberta e os seus arquivos não mudam: você junta quando quiser.
 - Links, submódulos e arquivos com cara de segredo (`.env`, `*.pem`, `*.key`) não aparecem para os agentes. Um segredo escrito em um arquivo comum aparece.
 - O código lido vai para a API da Anthropic. Em projeto de empresa ou de cliente, peça autorização antes.
-- Ninguém compila nem testa o projeto ainda. Confira antes de juntar.
+
+### O que o Waldisney testa
+
+- **Projeto Node:** precisa de `package.json` e `package-lock.json` ou `pnpm-lock.yaml` na raiz, com commit. Ele roda, se existirem, `lint`, `typecheck`, `check`, `test` e `build`.
+- **Página estática:** confere o `index.html`, os caminhos locais e a sintaxe dos arquivos JavaScript.
+- **Falhou?** Em projeto existente, ele roda o mesmo passo no commit de partida. Se lá já falhava, avisa e não culpa a Creusa.
+- **Fora do alcance:** outras linguagens e testes que precisam de internet, banco ou navegador. Também não roda scripts de instalação dos pacotes. O que não deu para testar aparece como "não verificado", nunca como aprovado.
+
+Se as voltas de correção acabarem, dá para escolher **Seguir assim mesmo**. O problema volta a aparecer antes da entrega. Se ele veio dos testes, a Zuleide ainda revisa o código.
 
 ## Arquitetura
 
@@ -71,7 +79,7 @@ flowchart TB
   subgraph servidor["Servidor: NestJS"]
     api["API REST e stream SSE"]
     orq["Orquestrador<br/>máquina de estados"]
-    exe["Executor e runners<br/>simulado, Claude, entrega"]
+    exe["Executor e runners<br/>simulado, Claude, testes, entrega"]
     ws["Workspace<br/>único que usa Git"]
     api --> orq
     orq <-- fila --> exe
@@ -82,6 +90,7 @@ flowchart TB
     agente["Container do agente<br/>Claude Agent SDK, sem internet"]
     rele["Repassador<br/>guarda a chave"]
     agente --> rele
+    testes["Container de teste<br/>código do projeto, sem rede"]
   end
 
   web -- comandos --> api
@@ -89,6 +98,7 @@ flowchart TB
   orq --> db[("PostgreSQL<br/>estado, fila e eventos")]
   ws --> entregas[("jesgas-entregas<br/>um repositório por projeto")]
   exe --> agente
+  exe --> testes
   rele --> claude["API da Anthropic"]
 ```
 
@@ -112,13 +122,14 @@ flowchart TD
   ok1 -- ajustar --> plano
   ok1 -- sim --> design["Adalberto faz o design<br/>se estiver no plano"]
   design --> codigo["Creusa e Genivaldo codam"]
-  codigo --> testes{"Waldisney:<br/>testes passaram?"}
+  codigo -- "uma tarefa por vez" --> testes{"Waldisney:<br/>testes passaram?"}
   testes -- sim --> revisao{"Zuleide:<br/>revisão aprovada?"}
   testes -- não --> volta["Volta com o motivo"]
   revisao -- não --> volta
   volta -- "até 3 voltas" --> codigo
   volta -- "passou do limite" --> ajuda["A equipe para<br/>e chama você"]
   ajuda -- "você orienta" --> codigo
+  ajuda -- "seguir assim mesmo" --> revisao
   revisao -- sim --> ok2{"Você aprova<br/>o merge?"}
   ok2 -- ajustar --> codigo
   ok2 -- sim --> entrega([Entrega e festa])
@@ -126,7 +137,7 @@ flowchart TD
 
 A entrega de um projeto novo é o merge na `main` da pasta dele. Em um projeto que já existe, é uma branch `escritorio/<nome>`.
 
-Existem três momentos em que a equipe espera você: **plano**, **merge** e **ajuda**. O teste vem antes da revisão para não gastar IA com código quebrado. Hoje, com IA de verdade, o plano só tem tarefas da Creusa.
+Existem três momentos em que a equipe espera você: **plano**, **merge** e **ajuda**. O teste vem antes da revisão para não gastar IA com código quebrado. Cada dev só recebe a próxima tarefa quando a anterior é aprovada. Hoje, com IA de verdade, o plano só tem tarefas do Adalberto e da Creusa.
 
 ### O caminho de um evento
 
@@ -256,6 +267,7 @@ O que um agente escreve é tratado como não confiável.
 - **Sem internet:** a rede do agente só alcança o repassador, que só encaminha duas rotas da API da Anthropic.
 - **Chave isolada:** ela fica no repassador. O agente nunca a recebe.
 - **Sem terminal:** a Creusa só pode ler, buscar, criar e editar arquivos, e só escreve nos caminhos combinados na tarefa. O servidor confere de novo antes do commit.
+- **Testes sem rede:** o código do projeto roda em um container sem nenhuma rede, em uma cópia descartável sem segredos. As dependências são baixadas antes, em outro container, que recebe só os `package.json` e o lockfile e não executa scripts.
 - **Git só no servidor:** a pasta do agente não tem `.git`. Links simbólicos ou um `.git` plantado são recusados, e os hooks ficam desligados. Ao olhar um projeto que já existe, os filtros configurados nele também não rodam.
 - **Sem surpresa nas suas pastas:** o app nunca reaproveita uma pasta que já existe, e a entrega para se houver mudanças suas nela.
 
@@ -274,10 +286,11 @@ Em `apps/server/.env`, tudo opcional:
 | Variável | Padrão | Uso |
 |---|---|---|
 | `ENGINE` | `fake` | `fake` ou `claude`. Vale para projetos novos |
-| `CLAUDE_MODEL` | `claude-sonnet-5-6` | Modelo da Neuza e da Creusa |
+| `CLAUDE_MODEL` | `claude-sonnet-5-6` | Modelo de toda a equipe com IA |
 | `PROJECT_BUDGET_USD` | `2` | Limite por projeto |
 | `RUN_BUDGET_USD` | `0.75` | Limite por etapa |
 | `RUN_TIMEOUT_MS` | `600000` | Tempo máximo de uma etapa |
+| `TEST_TIMEOUT_MS` | `300000` | Tempo máximo de cada passo do Waldisney |
 | `MAX_TRIES` | `3` | Voltas de correção antes de pedir ajuda |
 | `PROJETOS_DIR` | a pasta que contém o escritório | Onde procurar projetos existentes |
 | `ENTREGAS_DIR` | `../jesgas-entregas` | Onde ficam os projetos. Use um caminho completo, fora deste repositório |
@@ -291,7 +304,7 @@ Em `apps/server/.env`, tudo opcional:
 | Fila | Tabela no próprio PostgreSQL | Muda na mesma transação que o estado |
 | Onde roda | Local, com Docker | O código fica na sua máquina, e o agente, isolado |
 | Voz | Transcrição do navegador | Sem custo de API nem dependência nova, e você confere o texto antes de mandar |
-| Quem revisa | Nunca quem escreveu | Outro modelo enxerga o que o autor deixou passar |
+| Quem revisa | Nunca quem escreveu | Quem não escreveu enxerga o que o autor deixou passar |
 
 ## Como este projeto é construído
 
@@ -313,7 +326,6 @@ As regras para os agentes estão em `AGENTS.md`, e a divisão, em `docs/plano.md
 - [x] Primeiro projeto completo com a API real
 - [x] Trabalhar em projetos que já existem
 - [x] Pedido e aprovações em modal, com ditado por voz (falta testar com o microfone)
-- [ ] Testes de verdade com o Waldisney
+- [x] Testes, revisão e design de verdade, com Waldisney, Zuleide e Adalberto (falta testar com a API real)
 - [ ] Genivaldo com Codex
-- [ ] Revisão e design de verdade, com Zuleide e Adalberto
 - [x] Anexar imagens e textos ao pedido (falta validar um board do Whimsical com a API real)

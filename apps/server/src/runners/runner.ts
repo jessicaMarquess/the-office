@@ -1,4 +1,4 @@
-import type { Engine, AgentId, NewEvent, RunKind } from '@office/contracts';
+import type { Engine, AgentId, Check, NewEvent, RunKind } from '@office/contracts';
 
 /** Nome na lista, commit de partida e a branch que a entrega vai criar. */
 export type Repo = { name: string; base: string; branch: string };
@@ -21,6 +21,12 @@ export type RunInput = {
   task: { key: string; title: string; acceptance: string[]; paths: string[] };
   /** O que corrigir nesta volta: pedido da Jessica, teste que falhou ou revisão. */
   feedback: string | null;
+  /** Guia do Adalberto, se houve design. */
+  guide: string | null;
+  /** O que o Waldisney rodou por último nesta tarefa. */
+  checks: Check[];
+  /** Falhas exatas (`Check.failure`) que a Jessica mandou seguir assim mesmo. */
+  accepted: string[];
   /** Erro da tentativa anterior desta mesma execução. */
   lastError: string | null;
   /** Sessão do motor, se esta execução já tinha começado. */
@@ -45,7 +51,5 @@ export interface AgentRunner {
 export const RUNNERS = Symbol('RUNNERS');
 export type Runners = Record<Engine, Record<RunKind, AgentRunner>>;
 
-/** Etapas que o Claude faz de verdade. As outras continuam fingidas e a tela avisa. */
-const REAL: RunKind[] = ['plano', 'codigo', 'entrega'];
-export const simulated = (engine: string, kind: RunKind) => engine === 'claude' && !REAL.includes(kind);
-export const paid = (engine: string, kind: RunKind) => engine === 'claude' && (kind === 'plano' || kind === 'codigo');
+/** Testes e entrega não usam IA. */
+export const paid = (engine: string, kind: RunKind) => engine === 'claude' && kind !== 'testes' && kind !== 'entrega';

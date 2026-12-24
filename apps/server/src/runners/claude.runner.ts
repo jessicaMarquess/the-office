@@ -2,20 +2,20 @@ import { createHash } from 'node:crypto';
 import { mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { execFile, spawn } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
-import { promisify } from 'node:util';
-import { Plan, WorkOutput } from '@office/contracts';
+import { DesignOutput, Plan, ReviewIssues, WorkOutput } from '@office/contracts';
 import { z } from 'zod';
 import { config } from '../config.js';
-import { changes, commit, isSecret, prepare } from '../workspace.js';
+import { changes, commit, diff, isSecret, prepare } from '../workspace.js';
+import { clearContainers, docker, locked, removeContainer } from './docker.js';
 import { NeedsHelp } from './errors.js';
-import { codePrompt, planPrompt, type Prompt } from './prompts.js';
+import { codePrompt, designPrompt, planPrompt, type Prompt, reviewPrompt } from './prompts.js';
 import type { AgentRunner, RunContext, RunInput } from './runner.js';
 
-const docker = promisify(execFile);
-const LABEL = 'escritorio.entregas';
 const MAX_LINE = 1024 * 1024;
+/** Diff maior que isto não vai no pedido: a Zuleide recebe a lista e abre o que precisar. */
+const MAX_DIFF = 60 * 1024;
 
 /** O que o container manda, uma linha por mensagem. É conteúdo de agente: nada passa sem validar. */
 const Message = z.union([
@@ -38,9 +38,7 @@ export class ClaudeRunner implements AgentRunner {
     for (const entry of await readdir(tmpdir(), { withFileTypes: true }))
       if (entry.isDirectory() && entry.name.startsWith(prefix)) await remove(join(tmpdir(), entry.name));
     if (config.agentCommand) return;
-    const { stdout } = await docker('docker', ['ps', '-aq', '--filter', `label=${LABEL}=${config.deliveriesDir}`]);
-    const ids = stdout.split('\n').filter(Boolean);
-    if (ids.length) await docker('docker', ['rm', '-f', ...ids]);
+    await clearContainers();
   }
 
   async run(input: RunInput, ctx: RunContext): Promise<unknown> {
@@ -60,15 +58,25 @@ export class ClaudeRunner implements AgentRunner {
       const plan = Plan.parse(await this.ask(planPrompt(input), input, ctx, spending, copy?.dir));
       if ((plan.attachmentNotes?.length ?? 0) !== input.attachments.length)
         throw new Error('O plano precisa de uma leitura por anexo.');
-      const other = plan.tasks.find((t) => t.agent !== 'dev1');
+      const other = plan.tasks.find((t) => t.agent === 'dev2');
       if (other) throw new Error(`A tarefa ${other.key} precisa ser da dev1`);
       if (repo)
-        for (const path of plan.tasks.flatMap((t) => t.paths)) {
+        for (const path of plan.tasks.filter((t) => t.agent === 'dev1').flatMap((t) => t.paths)) {
           const clean = path.replace(/^(\.\/)+/, '').replace(/\/+$/, '');
           if (isSecret(clean) || copy?.hidden.some((h) => clean === h || clean.startsWith(h + '/'))) throw new Error(`O plano não pode mexer em ${path}`);
           if (toRegExp(path).test('qualquer/coisa.xyz')) throw new Error(`"${path}" libera o projeto inteiro: diga quais arquivos ou pastas`);
         }
       return plan;
+    }
+    if (input.kind === 'design' && input.folder) {
+      const copy = input.repo ? await prepare(input.folder, input.projectId, input.runId, input.repo) : undefined;
+      return DesignOutput.required().parse(await this.ask(designPrompt(input), input, ctx, spending, copy?.dir));
+    }
+    if (input.kind === 'revisao' && input.folder) {
+      const { dir } = await prepare(input.folder, input.projectId, input.runId, input.repo);
+      const prompt = reviewPrompt(input, await diff(input.folder, MAX_DIFF));
+      const { issues } = ReviewIssues.parse(await this.ask(prompt, input, ctx, spending, dir));
+      return { approved: !issues.length, issues };
     }
     if (input.kind !== 'codigo' || input.agent !== 'dev1' || !input.folder) throw new NeedsHelp('Esta etapa ainda não usa o Claude');
     const { done, dir } = await prepare(input.folder, input.projectId, input.runId, input.repo);
@@ -160,10 +168,7 @@ export class ClaudeRunner implements AgentRunner {
 
 function container(name: string, dir: string | undefined, readOnly: boolean, refs?: string): string[] {
   return [
-    'run', '--rm', '-i', '--init', '--name', name, '--label', `${LABEL}=${config.deliveriesDir}`,
-    '--network', config.agentNetwork, '--user', `${process.getuid?.() ?? 1000}:${process.getgid?.() ?? 1000}`,
-    '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges', '--read-only', '--tmpfs', '/tmp:rw,nosuid,nodev,size=256m,mode=1777',
-    '--memory', '2g', '--cpus', '2', '--pids-limit', '256',
+    ...locked(name, '2g'), '--network', config.agentNetwork,
     ...(refs ? ['--mount', `type=bind,src=${refs},dst=/referencias,readonly`] : []),
     ...(dir ? ['--mount', `type=bind,src=${dir},dst=/trabalho${readOnly ? ',readonly' : ''}`] : []),
     '--env', 'ANTHROPIC_BASE_URL=http://repassador:8080', '--env', `TEMPO_LIMITE_MS=${config.runTimeoutMs}`,
@@ -179,7 +184,7 @@ async function ready(name: string): Promise<void> {
   } catch {
     throw new NeedsHelp('Os agentes estão desligados. Rode pnpm agentes:ligar no terminal do projeto e responda aqui');
   }
-  await docker('docker', ['rm', '-f', name]).catch(() => undefined); // sobra de uma queda desta mesma execução
+  await removeContainer(name); // sobra de uma queda desta mesma execução
 }
 
 const SPEECH: Record<string, string> = { Write: 'Escrevendo', Edit: 'Editando', Read: 'Lendo', Glob: 'Procurando arquivos', Grep: 'Procurando no código' };

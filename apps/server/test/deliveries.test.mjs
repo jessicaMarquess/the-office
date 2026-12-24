@@ -19,7 +19,8 @@ afterEach(async () => { await s?.stop('SIGKILL'); s = undefined; await db.rows('
 const liga = async (modo = {}, env = {}) => {
   s = await startServer(db.url, PORT, {
     ENGINE: 'claude', ENTREGAS_DIR: dir, DIARIO: join(dir, 'diario.jsonl'), MODO: JSON.stringify(modo),
-    AGENT_COMMAND: JSON.stringify(['node', fileURLToPath(new URL('fake-agent.mjs', import.meta.url))]), ...env,
+    AGENT_COMMAND: JSON.stringify(['node', fileURLToPath(new URL('fake-agent.mjs', import.meta.url))]),
+    TEST_COMMAND: JSON.stringify(['node', fileURLToPath(new URL('fake-check.mjs', import.meta.url))]), ...env,
   });
 };
 const chamadas = () => (existsSync(join(dir, 'diario.jsonl')) ? readFileSync(join(dir, 'diario.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l)) : []);
@@ -33,7 +34,7 @@ test('os arquivos só chegam à main depois do merge aprovado, e o gasto aparece
   assert.equal((await s.until(id, gate('plano'))).folder, null);
   await aprovaPlano(id);
   const p = await s.until(id, gate('merge'), 'merge');
-  assert.match(p.approval.summary, /simulados/);
+  assert.deepEqual(p.approval.checks, [{ name: 'página', status: 'passou' }]);
   assert.equal(p.folder, join(dir, '.trabalho/landing-teste/dev1'));
   assert.ok(existsSync(join(p.folder, 'index.html')));
   assert.ok(!existsSync(join(p.folder, '.git')));
@@ -44,9 +45,10 @@ test('os arquivos só chegam à main depois do merge aprovado, e o gasto aparece
   assert.equal(readFileSync(join(fim.folder, 'index.html'), 'utf8'), '<h1>Olá</h1>\n');
   assert.equal(git('landing-teste', 'status', '--porcelain'), '');
   assert.equal(git('landing-teste', 'rev-list', '--count', 'main'), '3');
-  assert.ok(Math.abs(fim.spentUsd - 0.3) < 1e-6);
+  assert.ok(Math.abs(fim.spentUsd - 0.33) < 1e-6);
   const textos = await db.rows(`SELECT payload->>'text' AS t FROM "Event" WHERE "projectId" = $1`, [id]);
-  assert.ok(textos.some((e) => /Testes passaram.*\(simulado\)/.test(e.t)));
+  assert.ok(textos.some((e) => /Testes passaram/.test(e.t)));
+  assert.ok(!textos.some((e) => /simulad/.test(e.t)));
 });
 
 test('ajuste continua de onde parou e vira outro commit', async () => {
@@ -71,7 +73,7 @@ test('queda no meio não duplica commit e conta a reserva inteira', async () => 
   const p = await s.until(id, gate('merge'), 'merge');
   assert.equal(git('landing-teste', 'rev-list', '--count', 'creusa'), '2');
   assert.equal(readFileSync(join(p.folder, 'index.html'), 'utf8'), '<h1>Olá</h1>\n');
-  assert.ok(Math.abs(p.spentUsd - (0.1 + 0.75 + 0.2)) < 1e-6, String(p.spentUsd));
+  assert.ok(Math.abs(p.spentUsd - (0.1 + 0.75 + 0.2 + 0.03)) < 1e-6, String(p.spentUsd));
 });
 
 test('limite da etapa pede ajuda sem repetir; sem saldo no projeto nem começa', async () => {
@@ -92,7 +94,7 @@ test('a última execução só recebe o que resta', async () => {
   const { id } = await s.create();
   await aprovaPlano(id);
   await s.until(id, gate('merge'), 'merge');
-  assert.deepEqual(chamadas().map((c) => c.budget), [0.5, 0.4]);
+  assert.deepEqual(chamadas().map((c) => +c.budget.toFixed(2)), [0.5, 0.4, 0.2]);
 });
 
 test('arquivo fora do combinado e .git plantado são recusados', async () => {
@@ -193,9 +195,14 @@ test('revisão: trabalho já gravado é aproveitado mesmo sem saldo', async () =
   await db.rows(`UPDATE "Run" SET status = 'executando', "costMicros" = 0, "reservedMicros" = 1950000, "heartbeatAt" = now() - interval '1 day' WHERE kind = 'codigo'`);
   await db.rows(`UPDATE "Project" SET status = 'rodando'`);
   await liga();
-  const p = await s.until(id, (x) => x.approval, 'merge de novo');
-  assert.equal(p.approval.gate, 'merge');
-  assert.equal(chamadas().length, 2);
+  const p = await s.until(id, (x) => x.approval, 'ajuda da revisão');
+  // A Creusa não repete. Quem fica sem saldo é a Zuleide, e dá para seguir sem ela.
+  assert.equal(p.approval.gate, 'ajuda');
+  assert.equal(p.approval.canAccept, true);
+  assert.equal(chamadas().filter((c) => c.etapa === 'codigo').length, 1);
+  await s.decide(p.approval.id, OK);
+  const q = await s.until(id, gate('merge'), 'merge');
+  assert.match(q.approval.warnings[0], /PROJECT_BUDGET_USD/);
 });
 
 test('revisão: arquivo ignorado pelo Git também é entregue', async () => {
@@ -256,8 +263,9 @@ test('Neuza e Creusa recebem as cinco referências uma vez, fora do commit', asy
   assert.equal(approval.summary, 'Uma página');
   await s.decide(approval.id, OK);
   const p = await s.until(a.id, gate('merge'));
-  assert.deepEqual(chamadas().map((c) => c.tools), ['referencias', 'arquivos']);
-  for (const c of chamadas()) {
+  assert.deepEqual(chamadas().map((c) => c.tools), ['referencias', 'arquivos', 'leitura']);
+  assert.deepEqual(chamadas()[2].references, []);
+  for (const c of chamadas().slice(0, 2)) {
     assert.deepEqual(c.references, ['1.png', '2.jpg', '3.webp', '4.txt', '5.txt']);
     assert.deepEqual(c.anexos, attachments.map(({ base64 }, i) => ({ name: c.references[i], base64 })));
     assert.ok(!existsSync(c.refs));

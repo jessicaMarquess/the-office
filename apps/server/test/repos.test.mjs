@@ -39,7 +39,8 @@ afterEach(async () => { await s?.stop('SIGKILL'); s = undefined; await db.rows('
 const liga = async (modo = {}, env = {}) => {
   s = await startServer(db.url, PORT, {
     ENGINE: 'claude', ENTREGAS_DIR: entregas, PROJETOS_DIR: projetos, DIARIO: join(raiz, 'diario.jsonl'), MODO: JSON.stringify(modo),
-    AGENT_COMMAND: JSON.stringify(['node', fileURLToPath(new URL('fake-agent.mjs', import.meta.url))]), ...env,
+    AGENT_COMMAND: JSON.stringify(['node', fileURLToPath(new URL('fake-agent.mjs', import.meta.url))]),
+    TEST_COMMAND: JSON.stringify(['node', fileURLToPath(new URL('fake-check.mjs', import.meta.url))]), ...env,
   });
 };
 const chamadas = () => (existsSync(join(raiz, 'diario.jsonl')) ? readFileSync(join(raiz, 'diario.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l)) : []);
@@ -228,8 +229,8 @@ test('referências ficam fora da cópia de um projeto existente', async () => {
   const { id } = await (await s.post('/projects', { prompt: 'muda', repo: 'loja da jec', attachments })).json();
   await aprova(id, 'plano');
   await s.until(id, gate('merge'));
-  assert.deepEqual(chamadas().map((c) => c.tools), ['leitura', 'arquivos']);
-  for (const c of chamadas()) {
+  assert.deepEqual(chamadas().map((c) => c.tools), ['leitura', 'arquivos', 'leitura']);
+  for (const c of chamadas().slice(0, 2)) {
     assert.equal(c.anexos[0].base64, attachments[0].base64);
     assert.ok(!c.arquivos.includes('1.txt'));
     assert.ok(!existsSync(c.refs));
